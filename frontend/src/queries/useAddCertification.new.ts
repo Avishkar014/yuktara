@@ -1,0 +1,1 @@
+﻿import type { UseMutationOptions } from "@tanstack/react-query";

@@ -1,0 +1,184 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkMode {
+  ON_SITE
+  HYBRID
+  REMOTE
+}
+
+enum Shift {
+  MORNING
+  AFTERNOON
+  NIGHT
+}
+
+enum RequestStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+enum AllocationStatus {
+  PENDING
+  CONFIRMED
+  RELEASED
+  CANCELLED
+}
+
+enum CertificationLevel {
+  INTERNAL
+  PROFESSIONAL
+  VENDOR
+  ACADEMIC
+}
+
+model ResourceRequest {
+  id                    String                @id @default(uuid())
+  projectId             String
+  requesterId           String?
+  title                 String
+  description           String?
+  headcount             Int
+  experienceRange       String?
+  allocationPercentage  Float                 @default(100)
+  dateRangeStart        DateTime
+  dateRangeEnd          DateTime
+  workMode              WorkMode
+  location              String
+  shift                 Shift?
+  priority              Int                   @default(5)
+  billingStatus         String?
+  businessJustification String?
+  status                RequestStatus         @default(DRAFT)
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  project               Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  allocations           Allocation[]          @relation("ResourceRequestAllocations")
+  resourceRequestSkills ResourceRequestSkill[] @relation("ResourceRequestSkills")
+
+  @@index([projectId])
+  @@index([status])
+  @@index([priority])
+}
+
+model ResourceRequestSkill {
+  id              String @id @default(uuid())
+  skillId         String
+  mandatory       Boolean
+  minimumProficiency Int
+  resourceRequestId String
+
+  resourceRequest ResourceRequest @relation("ResourceRequestSkills", fields: [resourceRequestId], references: [id])
+  skill           Skill @relation("ResourceRequestSkills", fields: [skillId], references: [id])
+
+  @@index([resourceRequestId])
+  @@index([skillId])
+}
+
+model Employee {
+  id                String @id @default(uuid())
+  employeeNumber    String @unique
+  firstName         String
+  lastName          String
+  email             String @unique
+  phone             String? @unique
+  title             String?
+  workMode          WorkMode
+  shift             Shift?
+  location          String?
+  availabilityPercentage Float @default(100)
+  hireDate          DateTime
+  status            String
+  currentAllocationId String? @unique
+
+  currentAllocation Allocation? @relation("CurrentAllocation", fields: [currentAllocationId], references: [id])
+ allocations Allocation[] @relation("EmployeeAllocations")
+    
+  skills              EmployeeSkill[] @relation("EmployeeSkills")
+  certifications      Certification[] @relation("EmployeeCertifications")
+}
+
+model Allocation {
+  id               String @id @default(uuid())
+  employeeId       String
+  resourceRequestId String?
+  allocationPercentage Float
+  startDate        DateTime
+  endDate          DateTime?
+  notes            String?
+  status           AllocationStatus @default(CONFIRMED)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  employee         Employee @relation("EmployeeAllocations", fields: [employeeId], references: [id])
+  resourceRequest  ResourceRequest? @relation("ResourceRequestAllocations", fields: [resourceRequestId], references: [id])
+  auditLogs        AuditLog[] @relation("AuditLogEntries")
+  currentAllocation Employee? @relation("CurrentAllocation")
+}
+
+model Project {
+  id              String @id @default(uuid())
+  name            String
+  customer        String?
+  resourceRequests ResourceRequest[]
+}
+
+model Skill {
+  id              String @id @default(uuid())
+  name            String
+  description     String?
+  employeeSkills  EmployeeSkill[] @relation("EmployeeSkills")
+  resourceRequestSkills ResourceRequestSkill[] @relation("ResourceRequestSkills")
+}
+
+model EmployeeSkill {
+  id              String @id @default(uuid())
+  employeeId      String
+  skillId         String
+  proficiencyLevel Int
+  yearsOfExperience Int?
+  primarySkill    Boolean @default(false)
+
+  @@unique([employeeId, skillId])
+
+  employee        Employee @relation("EmployeeSkills", fields: [employeeId], references: [id])
+  skill           Skill @relation("EmployeeSkills", fields: [skillId], references: [id])
+}
+
+model Certification {
+  id              String @id @default(uuid())
+  employeeId      String
+  name            String
+  issuingOrganization String?
+  issueDate       DateTime
+  expiryDate      DateTime
+  level           String?
+  status          String
+  notes           String?
+
+  employee        Employee @relation("EmployeeCertifications", fields: [employeeId], references: [id])
+}
+
+model AuditLog {
+  id              String @id @default(uuid())
+  entityType      String
+  entityId        String
+  action          String
+  beforeValue     String?
+  afterValue      String?
+  actorId         String?
+  timestamp       DateTime @default(now())
+  allocations        Allocation[] @relation("AuditLogEntries")
+}
