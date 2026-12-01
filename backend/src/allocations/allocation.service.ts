@@ -10,6 +10,8 @@ import { CreateAllocationDto } from './create-allocation.dto';
 import { UpdateAllocationDto } from './update-allocation.dto';
 import { StatusUpdateDto } from './status-update.dto';
 import { AllocationQueryDto } from './allocation-query.dto';
+import { buildAuditRecord } from '../audit/audit-record';
+import { NotificationType } from '@prisma/client';
 
 @Injectable()
 export class AllocationService {
@@ -20,6 +22,9 @@ export class AllocationService {
   }
 
   private validateDates(start: Date, end?: Date | null) {
+    if (Number.isNaN(start.getTime()) || (end && Number.isNaN(end.getTime()))) {
+      throw new BadRequestException('Allocation dates must be valid');
+    }
     if (end && end < start) {
       throw new BadRequestException('End date must be on or after start date');
     }
@@ -113,23 +118,77 @@ export class AllocationService {
     action: string,
     beforeValue: any,
     afterValue: any,
+    justification?: string | null,
   ) {
+    // Actor is always the authenticated user id passed by the controller;
+    // IP and correlation ID come from the trusted request context.
     await tx.auditLog.create({
-      data: {
+      data: buildAuditRecord({
         entityType: 'ALLOCATION',
         entityId: allocationId,
         action,
-        beforeValue:
-          beforeValue !== null && beforeValue !== undefined
-            ? JSON.stringify(beforeValue)
-            : null,
-        afterValue:
-          afterValue !== null && afterValue !== undefined
-            ? JSON.stringify(afterValue)
-            : null,
         actorId,
+        before: beforeValue,
+        after: afterValue,
+        justification,
+      }),
+    });
+  }
+
+  private async writeHistory(
+    tx: any,
+    actorId: string,
+    allocation: any,
+    changes: {
+      previousPercentage?: number | null;
+      newPercentage?: number | null;
+      previousStartDate?: Date | null;
+      newStartDate?: Date | null;
+      previousEndDate?: Date | null;
+      newEndDate?: Date | null;
+      previousStatus?: string | null;
+      newStatus: string;
+      reason?: string | null;
+    },
+  ) {
+    return tx.allocationHistory.create({
+      data: {
+        allocationId: allocation.id,
+        employeeId: allocation.employeeId,
+        resourceRequestId: allocation.resourceRequestId,
+        actorId,
+        ...changes,
       },
     });
+  }
+
+  private async notifyEmployee(
+    tx: any,
+    employeeId: string,
+    allocationHistoryId: string,
+    type: NotificationType,
+    title: string,
+    message: string,
+  ) {
+    try {
+      const recipients = await tx.user.findMany({
+        where: { employeeId, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (!recipients.length) return;
+      await tx.notification.createMany({
+        data: recipients.map((recipient: { id: string }) => ({
+          userId: recipient.id,
+          allocationHistoryId,
+          type,
+          title,
+          message,
+        })),
+        skipDuplicates: true,
+      });
+    } catch {
+      // Notification delivery is best-effort and must not undo a committed allocation.
+    }
   }
 
   async createAllocation(dto: CreateAllocationDto, actorId: string) {
@@ -143,7 +202,7 @@ export class AllocationService {
     this.validateDates(startDate, endDate);
     this.validatePercentage(percentage);
 
-    return this.prisma.$transaction(async (tx: any) => {
+    const result = await this.prisma.$transaction(async (tx: any) => {
       await tx.$queryRaw`
         SELECT "id" FROM "Employee"
         WHERE "id" = ${employeeId}
@@ -163,6 +222,11 @@ export class AllocationService {
           'Allocations can only be created for active employees',
         );
       }
+      if (startDate < employee.hireDate) {
+        throw new BadRequestException(
+          'Allocation cannot start before the employee hire date',
+        );
+      }
 
       const project = await tx.project.findUnique({
         where: { id: dto.projectId },
@@ -179,6 +243,24 @@ export class AllocationService {
 
         if (!request) {
           throw new NotFoundException('Resource request not found');
+        }
+        if (request.projectId !== dto.projectId) {
+          throw new BadRequestException(
+            'Allocation project must match the resource request project',
+          );
+        }
+        if (request.status !== 'APPROVED') {
+          throw new BadRequestException(
+            'Only approved resource requests can be allocated',
+          );
+        }
+        if (
+          startDate < request.dateRangeStart ||
+          (endDate && endDate > request.dateRangeEnd)
+        ) {
+          throw new BadRequestException(
+            'Allocation dates must be within the resource request period',
+          );
         }
       }
 
@@ -209,10 +291,30 @@ export class AllocationService {
         'CREATE',
         null,
         allocation,
+        dto.notes ?? null,
       );
-
-      return allocation;
+      const history = await this.writeHistory(tx, actorId, allocation, {
+        previousPercentage: null,
+        newPercentage: allocation.allocationPercentage,
+        previousStartDate: null,
+        newStartDate: allocation.startDate,
+        previousEndDate: null,
+        newEndDate: allocation.endDate,
+        previousStatus: null,
+        newStatus: allocation.status,
+        reason: dto.notes ?? null,
+      });
+      return { allocation, historyId: history.id };
     });
+    await this.notifyEmployee(
+      this.prisma,
+      employeeId,
+      result.historyId,
+      NotificationType.ALLOCATION_CREATED,
+      'New allocation',
+      'A new allocation has been added to your profile.',
+    );
+    return result.allocation;
   }
 
   async listAllocations(query: AllocationQueryDto) {
@@ -270,9 +372,24 @@ export class AllocationService {
       this.prisma.allocation.findMany({
         where,
         include: {
-          employee: true,
+          employee: {
+            select: {
+              id: true,
+              employeeNumber: true,
+              firstName: true,
+              lastName: true,
+              title: true,
+              workMode: true,
+              shift: true,
+              location: true,
+            },
+          },
           resourceRequest: {
-            include: { project: true },
+            select: {
+              id: true,
+              title: true,
+              project: { select: { id: true, name: true, customer: true } },
+            },
           },
         },
         orderBy: { startDate: 'desc' },
@@ -295,12 +412,35 @@ export class AllocationService {
     const allocation = await this.prisma.allocation.findUnique({
       where: { id },
       include: {
-        employee: true,
+        employee: {
+          select: {
+            id: true,
+            employeeNumber: true,
+            firstName: true,
+            lastName: true,
+            title: true,
+            workMode: true,
+            shift: true,
+            location: true,
+          },
+        },
         resourceRequest: {
-          include: { project: true },
+          select: {
+            id: true,
+            title: true,
+            project: { select: { id: true, name: true, customer: true } },
+          },
+        },
+        history: {
+          include: {
+            actor: { select: { id: true, displayName: true } },
+          },
+          orderBy: { createdAt: 'desc' },
         },
       },
     });
+
+    if (!allocation) throw new NotFoundException('Allocation not found');
 
     const auditLogs = await this.prisma.auditLog.findMany({
       where: { entityId: id, entityType: 'ALLOCATION' },
@@ -318,14 +458,23 @@ export class AllocationService {
     dto: UpdateAllocationDto,
     actorId: string,
   ) {
-    return this.prisma.$transaction(async (tx: any) => {
-      const existing = await tx.allocation.findUnique({
+    const result = await this.prisma.$transaction(async (tx: any) => {
+      const initial = await tx.allocation.findUnique({
         where: { id },
       });
 
-      if (!existing) {
+      if (!initial) {
         throw new NotFoundException('Allocation not found');
       }
+
+      await tx.$queryRaw`
+        SELECT "id" FROM "Employee"
+        WHERE "id" = ${initial.employeeId}
+        FOR UPDATE
+      `;
+
+      const existing = await tx.allocation.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Allocation not found');
 
       if (
         existing.status === 'CANCELLED' ||
@@ -341,12 +490,6 @@ export class AllocationService {
           'Completed allocations cannot be modified',
         );
       }
-
-      await tx.$queryRaw`
-        SELECT "id" FROM "Employee"
-        WHERE "id" = ${existing.employeeId}
-        FOR UPDATE
-      `;
 
       const startDate = dto.startDate
         ? new Date(dto.startDate)
@@ -395,10 +538,30 @@ export class AllocationService {
         'UPDATE',
         existing,
         updated,
+        dto.reason ?? dto.notes ?? null,
       );
-
-      return updated;
+      const history = await this.writeHistory(tx, actorId, updated, {
+        previousPercentage: existing.allocationPercentage,
+        newPercentage: updated.allocationPercentage,
+        previousStartDate: existing.startDate,
+        newStartDate: updated.startDate,
+        previousEndDate: existing.endDate,
+        newEndDate: updated.endDate,
+        previousStatus: existing.status,
+        newStatus: updated.status,
+        reason: dto.reason ?? dto.notes ?? null,
+      });
+      return { allocation: updated, historyId: history.id };
     });
+    await this.notifyEmployee(
+      this.prisma,
+      result.allocation.employeeId,
+      result.historyId,
+      NotificationType.ALLOCATION_UPDATED,
+      'Allocation updated',
+      'One of your allocation details has changed.',
+    );
+    return result.allocation;
   }
 
   async updateAllocationStatus(
@@ -406,14 +569,22 @@ export class AllocationService {
     dto: StatusUpdateDto,
     actorId: string,
   ) {
-    return this.prisma.$transaction(async (tx: any) => {
-      const existing = await tx.allocation.findUnique({
+    const result = await this.prisma.$transaction(async (tx: any) => {
+      const initial = await tx.allocation.findUnique({
         where: { id },
       });
 
-      if (!existing) {
+      if (!initial) {
         throw new NotFoundException('Allocation not found');
       }
+
+      await tx.$queryRaw`
+        SELECT "id" FROM "Employee"
+        WHERE "id" = ${initial.employeeId}
+        FOR UPDATE
+      `;
+      const existing = await tx.allocation.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Allocation not found');
 
       if (existing.status === 'CANCELLED' || existing.status === 'RELEASED') {
         throw new BadRequestException(
@@ -429,17 +600,11 @@ export class AllocationService {
 
       const targetStatus = dto.status as string;
 
-      if (!['PENDING', 'CONFIRMED', 'RELEASED', 'CANCELLED'].includes(targetStatus)) {
+      if (!['PENDING', 'CONFIRMED', 'RELEASED', 'CANCELLED', 'COMPLETED'].includes(targetStatus)) {
         throw new BadRequestException('Invalid allocation status');
       }
 
       if (targetStatus === 'CONFIRMED') {
-        await tx.$queryRaw`
-          SELECT "id" FROM "Employee"
-          WHERE "id" = ${existing.employeeId}
-          FOR UPDATE
-        `;
-
         await this.checkCapacity(
           tx,
           existing.employeeId,
@@ -459,24 +624,55 @@ export class AllocationService {
         tx,
         actorId,
         id,
-        'UPDATE',
+        targetStatus,
         existing,
         updated,
+        dto.reason ?? null,
       );
-
-      return updated;
+      const history = await this.writeHistory(tx, actorId, updated, {
+        previousPercentage: existing.allocationPercentage,
+        newPercentage: updated.allocationPercentage,
+        previousStartDate: existing.startDate,
+        newStartDate: updated.startDate,
+        previousEndDate: existing.endDate,
+        newEndDate: updated.endDate,
+        previousStatus: existing.status,
+        newStatus: updated.status,
+        reason: dto.reason ?? null,
+      });
+      return { allocation: updated, historyId: history.id };
     });
+    await this.notifyEmployee(
+      this.prisma,
+      result.allocation.employeeId,
+      result.historyId,
+      result.allocation.status === 'CANCELLED' || result.allocation.status === 'RELEASED'
+        ? NotificationType.ALLOCATION_CANCELLED
+        : NotificationType.ALLOCATION_UPDATED,
+      result.allocation.status === 'CANCELLED' || result.allocation.status === 'RELEASED'
+        ? 'Allocation cancelled'
+        : 'Allocation status updated',
+      'The status of one of your allocations has changed.',
+    );
+    return result.allocation;
   }
 
   async cancelAllocation(id: string, actorId: string) {
-    return this.prisma.$transaction(async (tx: any) => {
-      const existing = await tx.allocation.findUnique({
+    const result = await this.prisma.$transaction(async (tx: any) => {
+      const initial = await tx.allocation.findUnique({
         where: { id },
       });
 
-      if (!existing) {
+      if (!initial) {
         throw new NotFoundException('Allocation not found');
       }
+      await tx.$queryRaw`
+        SELECT "id" FROM "Employee"
+        WHERE "id" = ${initial.employeeId}
+        FOR UPDATE
+      `;
+      const existing = await tx.allocation.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Allocation not found');
 
       if (
         existing.status === 'CANCELLED' ||
@@ -496,12 +692,32 @@ export class AllocationService {
         tx,
         actorId,
         id,
-        'UPDATE',
+        'CANCEL',
         existing,
         updated,
+        'Allocation cancelled',
       );
-
-      return updated;
+      const history = await this.writeHistory(tx, actorId, updated, {
+        previousPercentage: existing.allocationPercentage,
+        newPercentage: updated.allocationPercentage,
+        previousStartDate: existing.startDate,
+        newStartDate: updated.startDate,
+        previousEndDate: existing.endDate,
+        newEndDate: updated.endDate,
+        previousStatus: existing.status,
+        newStatus: updated.status,
+        reason: 'Allocation cancelled',
+      });
+      return { allocation: updated, historyId: history.id };
     });
+    await this.notifyEmployee(
+      this.prisma,
+      result.allocation.employeeId,
+      result.historyId,
+      NotificationType.ALLOCATION_CANCELLED,
+      'Allocation cancelled',
+      'One of your allocations has been cancelled.',
+    );
+    return result.allocation;
   }
 }

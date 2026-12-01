@@ -3,6 +3,7 @@ export enum AllocationStatus {
   CONFIRMED = 'CONFIRMED',
   RELEASED = 'RELEASED',
   CANCELLED = 'CANCELLED',
+  COMPLETED = 'COMPLETED',
 }
 
 export enum WorkMode {

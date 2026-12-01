@@ -1,5 +1,5 @@
 import { IsString, IsOptional, IsInt, IsPositive, IsEnum, IsDate, Min, Max, IsNotEmpty } from 'class-validator';
-import { RequestStatus, WorkMode, Shift } from '@prisma/client';
+import { WorkMode, Shift } from '@prisma/client';
 
 export class UpdateResourceRequestDto {
   @IsString()
@@ -30,6 +30,10 @@ export class UpdateResourceRequestDto {
   @IsOptional()
   experienceRange?: string;
 
+  @IsString()
+  @IsOptional()
+  mandatoryCertificationName?: string;
+
   @IsEnum(WorkMode)
   @IsOptional()
   workMode?: WorkMode;
@@ -41,10 +45,6 @@ export class UpdateResourceRequestDto {
   @IsString()
   @IsOptional()
   location?: string;
-
-  @IsEnum(RequestStatus)
-  @IsOptional()
-  status?: RequestStatus;
 
   @IsInt()
   @IsOptional()

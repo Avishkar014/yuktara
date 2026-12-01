@@ -1,18 +1,39 @@
-import { Test, } from '@nestjs/testing';
+import 'reflect-metadata';
+
+jest.mock('@nestjs/common', () => ({
+  BadRequestException: class BadRequestException extends Error {},
+  ConflictException: class ConflictException extends Error {},
+  ForbiddenException: class ForbiddenException extends Error {},
+  Inject: () => () => undefined,
+  Injectable: () => (target: any) => target,
+  NotFoundException: class NotFoundException extends Error {},
+}));
+
+import { NotFoundException } from '@nestjs/common';
 import { EmployeesService } from './employees.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 describe('EmployeesService - Soft Delete & Status Filtering', () => {
   let service: EmployeesService;
-  let prisma: PrismaService;
+  let prisma: any;
 
-  beforeEach(async () => {
-    const module = await Test.createTestingModule({
-      providers: [EmployeesService, PrismaService],
-    }).compile();
-
-    service = module.get<EmployeesService>(EmployeesService);
-    prisma = module.get<PrismaService>(PrismaService);
+  beforeEach(() => {
+    prisma = {
+      employee: {
+        findUnique: jest.fn(),
+        update: jest.fn(),
+      },
+      allocation: {
+        count: jest.fn(),
+      },
+      auditLog: {
+        create: jest.fn(),
+      },
+      $transaction: jest.fn(async (input: any) =>
+        typeof input === 'function' ? input(prisma) : Promise.all(input),
+      ),
+    };
+    service = new EmployeesService(prisma as PrismaService);
   });
 
   describe('softDeleteEmployee', () => {
@@ -33,9 +54,21 @@ describe('EmployeesService - Soft Delete & Status Filtering', () => {
         status: 'INACTIVE',
       });
 
-      const result = await service.softDeleteEmployee('emp-1');
+      const result = await service.softDeleteEmployee('emp-1', true, {
+        id: 'admin-user',
+        displayName: 'Platform Admin',
+      });
 
       expect(result.status).toBe('INACTIVE');
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'EMPLOYEE',
+          entityId: 'emp-1',
+          action: 'DEACTIVATE',
+          actorId: 'admin-user',
+          actorDisplayName: 'Platform Admin',
+        }),
+      });
       expect(prisma.employee.findUnique).toHaveBeenCalledWith({ where: { id: 'emp-1' } });
       expect(prisma.employee.update).toHaveBeenCalledWith({
         where: { id: 'emp-1' },
@@ -115,3 +148,4 @@ describe('EmployeesService - Soft Delete & Status Filtering', () => {
       expect(prisma.allocation.count).not.toHaveBeenCalled();
     });
   });
+});

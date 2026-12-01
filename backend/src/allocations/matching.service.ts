@@ -1,0 +1,297 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+// Value import (not `import type`) so emitDecoratorMetadata records the
+// PrismaService class for Nest constructor injection.
+import { PrismaService } from '../prisma/prisma.service';
+
+export type MatchCriterion = {
+  key:
+    | 'mandatorySkill'
+    | 'proficiency'
+    | 'availability'
+    | 'experience'
+    | 'domain'
+    | 'locationWorkMode'
+    | 'certification'
+    | 'preference';
+  label: string;
+  weight: number;
+  score: number;
+  eligible: boolean;
+  available: boolean;
+  explanation: string;
+};
+
+export type MatchingCandidate = {
+  employee: {
+    id: string;
+    employeeNumber: string;
+    firstName: string;
+    lastName: string;
+    title: string | null;
+    workMode: string;
+    shift: string | null;
+    location: string | null;
+    availabilityPercentage: number;
+  };
+  score: number;
+  eligible: boolean;
+  capacityAvailable: number;
+  criteria: MatchCriterion[];
+  matchedSkills: Array<{
+    skillId: string;
+    skillName: string;
+    requiredProficiency: number;
+    actualProficiency: number;
+    yearsOfExperience: number | null;
+  }>;
+  missingSkills: Array<{ skillId: string; skillName: string; requiredProficiency: number }>;
+};
+
+@Injectable()
+export class MatchingService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findCandidates(resourceRequestId: string): Promise<{
+    resourceRequestId: string;
+    candidates: MatchingCandidate[];
+  }> {
+    const request = await this.prisma.resourceRequest.findUnique({
+      where: { id: resourceRequestId },
+      include: {
+        resourceRequestSkills: { include: { skill: true } },
+      },
+    });
+
+    if (!request) throw new NotFoundException('Resource request not found');
+
+    const mandatory = request.resourceRequestSkills.filter((skill) => skill.mandatory);
+    const employees = await this.prisma.employee.findMany({
+      where: { status: 'ACTIVE' },
+      select: {
+        id: true,
+        employeeNumber: true,
+        firstName: true,
+        lastName: true,
+        title: true,
+        workMode: true,
+        shift: true,
+        location: true,
+        availabilityPercentage: true,
+        skills: {
+          include: { skill: true },
+        },
+        certifications: {
+          select: { id: true, name: true, expiryDate: true, status: true },
+        },
+        allocations: {
+          where: {
+            status: { in: ['PENDING', 'CONFIRMED'] },
+            startDate: { lte: request.dateRangeEnd },
+            OR: [{ endDate: null }, { endDate: { gte: request.dateRangeStart } }],
+          },
+          select: { allocationPercentage: true },
+        },
+      },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+    });
+
+    const candidates = employees.map((employee) => {
+      const employeeSkills = new Map(
+        employee.skills.map((skill) => [skill.skillId, skill]),
+      );
+      const matchedSkills = mandatory
+        .map((required) => {
+          const actual = employeeSkills.get(required.skillId);
+          return actual
+            ? {
+                skillId: required.skillId,
+                skillName: required.skill.name,
+                requiredProficiency: required.minimumProficiency,
+                actualProficiency: actual.proficiencyLevel,
+                yearsOfExperience: actual.yearsOfExperience ?? null,
+              }
+            : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      const missingSkills = mandatory
+        .filter((required) => {
+          const actual = employeeSkills.get(required.skillId);
+          return !actual || actual.proficiencyLevel < required.minimumProficiency;
+        })
+        .map((required) => ({
+          skillId: required.skillId,
+          skillName: required.skill.name,
+          requiredProficiency: required.minimumProficiency,
+        }));
+
+      const mandatoryEligible = missingSkills.length === 0;
+      const requiredPercentage = request.allocationPercentage;
+      const committedPercentage = employee.allocations.reduce(
+        (total, allocation) => total + allocation.allocationPercentage,
+        0,
+      );
+      const capacityAvailable = Math.max(
+        0,
+        Math.min(100, employee.availabilityPercentage) - committedPercentage,
+      );
+      const experienceMinimum = request.experienceRange
+        ? Number.parseInt(request.experienceRange.match(/\d+/)?.[0] ?? '', 10)
+        : null;
+      const experienceEligible =
+        experienceMinimum === null ||
+        (mandatory.length > 0 &&
+          matchedSkills.length === mandatory.length &&
+          matchedSkills.every(
+            (skill) =>
+              skill.yearsOfExperience !== null &&
+              skill.yearsOfExperience >= experienceMinimum,
+          ));
+      const certificationEligible =
+        !request.mandatoryCertificationName ||
+        employee.certifications.some(
+          (certification) =>
+            certification.name.toLowerCase() ===
+              request.mandatoryCertificationName!.toLowerCase() &&
+            certification.status === 'ACTIVE' &&
+            certification.expiryDate >= request.dateRangeEnd,
+        );
+      const available = capacityAvailable >= requiredPercentage;
+      const proficiencyScore =
+        mandatory.length === 0
+          ? 0
+          : matchedSkills.reduce(
+              (total, skill) =>
+                total +
+                Math.min(1, skill.actualProficiency / skill.requiredProficiency),
+              0,
+            ) / mandatory.length;
+      const locationMatch =
+        !request.location ||
+        !employee.location ||
+        employee.location.toLowerCase() === request.location.toLowerCase();
+      const workModeMatch = employee.workMode === request.workMode;
+
+      const criteria: MatchCriterion[] = [
+        {
+          key: 'mandatorySkill',
+          label: 'Mandatory skills',
+          weight: 30,
+          score: mandatoryEligible ? 30 : 0,
+          eligible: mandatoryEligible,
+          available: true,
+          explanation: mandatoryEligible
+            ? 'All mandatory skills meet the requested proficiency.'
+            : `Missing or below proficiency: ${missingSkills.map((skill) => skill.skillName).join(', ')}`,
+        },
+        {
+          key: 'proficiency',
+          label: 'Proficiency',
+          weight: 20,
+          score: Math.round(proficiencyScore * 20 * 100) / 100,
+          eligible: mandatoryEligible,
+          available: mandatory.length > 0,
+          explanation:
+            mandatory.length > 0
+              ? 'Calculated from requested mandatory skill proficiency.'
+              : 'No mandatory proficiency requirements were supplied.',
+        },
+        {
+          key: 'availability',
+          label: 'Availability',
+          weight: 20,
+          score: available ? 20 : 0,
+          eligible: available,
+          available: true,
+          explanation: `${capacityAvailable}% capacity is available for the requested period.`,
+        },
+        {
+          key: 'experience',
+          label: 'Relevant experience',
+          weight: 10,
+          score: experienceMinimum === null ? 0 : experienceEligible ? 10 : 0,
+          eligible: experienceEligible,
+          available: experienceMinimum !== null,
+          explanation: experienceMinimum === null
+            ? 'No experience minimum was supplied.'
+            : `${experienceMinimum}+ years is required on each mandatory skill.`,
+        },
+        {
+          key: 'domain',
+          label: 'Domain experience',
+          weight: 5,
+          score: 0,
+          eligible: true,
+          available: false,
+          explanation: 'Domain experience is not stored in the current employee model.',
+        },
+        {
+          key: 'locationWorkMode',
+          label: 'Location / work mode',
+          weight: 5,
+          score: workModeMatch && locationMatch ? 5 : 0,
+          eligible: true,
+          available: true,
+          explanation: `${workModeMatch ? 'Work mode matches' : 'Work mode differs'}; ${locationMatch ? 'location is compatible' : 'location differs'}.`,
+        },
+        {
+          key: 'certification',
+          label: 'Certification',
+          weight: 5,
+          score: request.mandatoryCertificationName && certificationEligible ? 5 : 0,
+          eligible: certificationEligible,
+          available: Boolean(request.mandatoryCertificationName),
+          explanation: request.mandatoryCertificationName
+            ? certificationEligible
+              ? 'An active certification remains valid through the request end date.'
+              : 'The required certification is missing, inactive, or expired.'
+            : 'No mandatory certification requirement was supplied.',
+        },
+        {
+          key: 'preference',
+          label: 'Employee preference',
+          weight: 5,
+          score: 0,
+          eligible: true,
+          available: false,
+          explanation: 'Employee preferences are not stored in the current model.',
+        },
+      ];
+
+      const eligible = mandatoryEligible && available && experienceEligible && certificationEligible;
+      const score = Math.round(
+        criteria.reduce((total, criterion) => total + criterion.score, 0) * 100,
+      ) / 100;
+
+      return {
+        employee: {
+          id: employee.id,
+          employeeNumber: employee.employeeNumber,
+          firstName: employee.firstName,
+          lastName: employee.lastName,
+          title: employee.title,
+          workMode: employee.workMode,
+          shift: employee.shift,
+          location: employee.location,
+          availabilityPercentage: employee.availabilityPercentage,
+        },
+        score,
+        eligible,
+        capacityAvailable,
+        criteria,
+        matchedSkills,
+        missingSkills,
+      };
+    });
+
+    candidates.sort(
+      (left, right) =>
+        Number(right.eligible) - Number(left.eligible) ||
+        right.score - left.score ||
+        left.employee.lastName.localeCompare(right.employee.lastName) ||
+        left.employee.firstName.localeCompare(right.employee.firstName) ||
+        left.employee.id.localeCompare(right.employee.id),
+    );
+
+    return { resourceRequestId, candidates };
+  }
+}

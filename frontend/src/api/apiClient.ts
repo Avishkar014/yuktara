@@ -1,5 +1,7 @@
 ﻿
 import axios, { type AxiosInstance } from "axios";
+import { refreshSession } from "../auth/session";
+import { tokenStore } from "../auth/tokenStore";
 
 // -----------------------------------------------------------------------------
 // Shared API client
@@ -7,22 +9,42 @@ import axios, { type AxiosInstance } from "axios";
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "/api",
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
 apiClient.interceptors.request.use(
-  (config) => config,
+  (config) => {
+    const token = tokenStore.get();
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
   (error) => Promise.reject(error)
 );
 
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      console.error("Unauthorized API request");
+  async (error) => {
+    const originalRequest = error.config;
+    const requestUrl = originalRequest?.url || "";
+    const isAuthRequest =
+      requestUrl.includes("/auth/login") || requestUrl.includes("/auth/refresh");
+
+    if (error.response?.status === 401 && originalRequest && !isAuthRequest) {
+      try {
+        const session = await refreshSession();
+        originalRequest.headers.Authorization = `Bearer ${session.accessToken}`;
+        return apiClient(originalRequest);
+      } catch {
+        tokenStore.clear();
+        window.dispatchEvent(new Event("yuktara-auth-expired"));
+      }
     }
+
     return Promise.reject(error);
   }
 );
@@ -72,6 +94,8 @@ export interface Employee {
   hireDate: string;
   status: EmployeeStatus;
   currentAllocationId?: string | null;
+  careerInterests?: string | null;
+  profileCompleteness?: ProfileCompleteness;
   createdAt: string;
   updatedAt: string;
   skills?: EmployeeSkill[];
@@ -93,6 +117,15 @@ export interface EmployeeSkill {
   };
 }
 
+export interface SkillCatalogEntry {
+  id: string;
+  name: string;
+  description?: string;
+  category: string;
+  levelScale: string;
+  employeeCount: number;
+}
+
 export interface EmployeeFormData {
   employeeNumber: string;
   firstName: string;
@@ -106,6 +139,32 @@ export interface EmployeeFormData {
   availabilityPercentage?: number;
   hireDate?: string | Date;
   currentAllocationId?: string | null;
+  careerInterests?: string;
+}
+
+export interface ProfileCompleteness {
+  completionPercentage: number;
+  completedItems: number;
+  totalItems: number;
+  missingInformation: string[];
+  missingSkills: string[];
+}
+
+export interface EmployeeProjectHistory {
+  id: string;
+  startDate: string;
+  endDate?: string | null;
+  status: AllocationStatus;
+  allocationPercentage: number;
+  resourceRequest?: {
+    title?: string;
+    project?: { id: string; name: string; customer?: string | null };
+  } | null;
+}
+
+export interface EmployeeProfile extends Employee {
+  profileCompleteness?: ProfileCompleteness;
+  allocations?: EmployeeProjectHistory[];
 }
 
 export interface EmployeeListParams {
@@ -185,19 +244,55 @@ export const employeeApi = {
   listEmployees: (params: EmployeeListParams) =>
     apiClient.get<EmployeeListResponse>("/employees", { params }),
 
+  getMyProfile: () => apiClient.get<EmployeeProfile>("/employees/me"),
+  updateMyProfile: (data: {
+    phone?: string;
+    workMode?: WorkMode;
+    shift?: Shift;
+    location?: string;
+    availabilityPercentage?: number;
+    careerInterests?: string;
+  }) => apiClient.patch<EmployeeProfile>("/employees/me", data),
+  getMyProfileCompleteness: () =>
+    apiClient.get<ProfileCompleteness>("/employees/me/profile-completeness"),
+  activateEmployee: (id: string) =>
+    apiClient.post<Employee>(`/employees/${id}/activate`),
+  removeCertification: (employeeId: string, certId: string) =>
+    apiClient.delete(`/employees/${employeeId}/certifications/${certId}`),
+  addMySkill: (data: AddSkillDto) =>
+    apiClient.post<EmployeeSkill>("/employees/me/skills", data),
+  updateMySkill: (
+    skillId: string,
+    data: UpdateSkillProficiencyDto,
+  ) => apiClient.put<EmployeeSkill>(`/employees/me/skills/${skillId}/proficiency`, data),
+  removeMySkill: (skillId: string) =>
+    apiClient.delete(`/employees/me/skills/${skillId}`),
+  addMyCertification: (data: AddCertificationDto) =>
+    apiClient.post<Certification>("/employees/me/certifications", data),
+  updateMyCertification: (certId: string, data: UpdateCertificationDto) =>
+    apiClient.put<Certification>(`/employees/me/certifications/${certId}`, data),
+  removeMyCertification: (certId: string) =>
+    apiClient.delete(`/employees/me/certifications/${certId}`),
+
   addEmployeeSkill: (
     employeeId: string,
     skillId: string,
     proficiencyLevel: number,
     yearsOfExperience?: number,
     primarySkill?: boolean
-  ) =>
-    apiClient.post(`/employees/${employeeId}/skills`, {
+  ) => {
+    const normalizedYears =
+      yearsOfExperience === undefined
+        ? undefined
+        : Number(yearsOfExperience);
+    return apiClient.post(`/employees/${employeeId}/skills`, {
       skillId,
-      proficiencyLevel,
-      yearsOfExperience,
-      primarySkill,
-    } satisfies AddSkillDto),
+      proficiencyLevel: Number(proficiencyLevel),
+      ...(normalizedYears !== undefined &&
+        Number.isFinite(normalizedYears) && { yearsOfExperience: normalizedYears }),
+      ...(primarySkill !== undefined && { primarySkill: Boolean(primarySkill) }),
+    } satisfies AddSkillDto);
+  },
 
   updateEmployeeSkillProficiency: (
     employeeId: string,
@@ -256,6 +351,7 @@ export interface ResourceRequestSkill {
   skillName?: string;
   mandatory: boolean;
   minimumProficiency: number;
+  skill?: { id: string; name: string; description?: string };
 }
 
 export interface ResourceRequest {
@@ -266,10 +362,10 @@ export interface ResourceRequest {
   headcount: number;
   allocationPercentage: number;
   dateRangeStart: string;
-  dateRangeEnd?: string;
+  dateRangeEnd?: string | null;
   workMode: WorkMode;
   shift: Shift;
-  location?: string;
+  location?: string | null;
   priority: number;
   billingStatus?: string;
   businessJustification?: string;
@@ -281,8 +377,11 @@ export interface ResourceRequest {
     name: string;
     customer?: string;
   };
-  mandatorySkills: ResourceRequestSkill[];
-  preferredSkills: ResourceRequestSkill[];
+  mandatorySkills?: ResourceRequestSkill[];
+  preferredSkills?: ResourceRequestSkill[];
+  resourceRequestSkills?: ResourceRequestSkill[];
+  experienceRange?: string | null;
+  mandatoryCertificationName?: string | null;
 }
 
 export interface ResourceRequestFormData {
@@ -300,6 +399,7 @@ export interface ResourceRequestFormData {
   billingStatus?: string;
   businessJustification?: string;
   expectedFulfillmentDate?: string;
+  mandatoryCertificationName?: string;
   status?: RequestStatus;
   mandatorySkills?: {
     skillId: string;
@@ -329,6 +429,277 @@ export interface ResourceRequestListResponse {
   limit: number;
   total: number;
   totalPages: number;
+}
+
+export interface UpdateRequestStatusPayload {
+  status: RequestStatus;
+  comment?: string;
+  rejectionReason?: string;
+}
+
+export interface ApprovalHistoryEntry {
+  id: string;
+  resourceRequestId: string;
+  previousStatus: RequestStatus;
+  newStatus: RequestStatus;
+  action: string;
+  actorId: string;
+  actorDisplayName: string;
+  actorEmail: string;
+  comment?: string | null;
+  rejectionReason?: string | null;
+  createdAt: string;
+}
+
+export type AllocationStatus = "PENDING" | "CONFIRMED" | "RELEASED" | "CANCELLED" | "COMPLETED";
+
+export interface AllocationEmployee {
+  id: string;
+  employeeNumber: string;
+  firstName: string;
+  lastName: string;
+  title?: string | null;
+  workMode?: WorkMode;
+  shift?: Shift | null;
+  location?: string | null;
+}
+
+export interface Allocation {
+  id: string;
+  employeeId: string;
+  resourceRequestId?: string | null;
+  allocationPercentage: number;
+  startDate: string;
+  endDate?: string | null;
+  notes?: string | null;
+  status: AllocationStatus;
+  createdAt: string;
+  updatedAt: string;
+  employee?: AllocationEmployee;
+  resourceRequest?: {
+    id: string;
+    title: string;
+    project?: { id: string; name: string; customer?: string | null };
+  } | null;
+}
+
+export interface AllocationHistoryEntry {
+  id: string;
+  allocationId: string;
+  employeeId: string;
+  resourceRequestId?: string | null;
+  previousPercentage?: number | null;
+  newPercentage?: number | null;
+  previousStartDate?: string | null;
+  newStartDate?: string | null;
+  previousEndDate?: string | null;
+  newEndDate?: string | null;
+  previousStatus?: AllocationStatus | null;
+  newStatus: AllocationStatus;
+  reason?: string | null;
+  actorId: string;
+  actor?: { id: string; displayName: string };
+  createdAt: string;
+}
+
+export interface AllocationMatchCriterion {
+  key: string;
+  label: string;
+  weight: number;
+  score: number;
+  eligible: boolean;
+  available: boolean;
+  explanation: string;
+}
+
+export interface AllocationCandidate {
+  employee: AllocationEmployee & { availabilityPercentage: number };
+  score: number;
+  eligible: boolean;
+  capacityAvailable: number;
+  criteria: AllocationMatchCriterion[];
+  matchedSkills: Array<{
+    skillId: string;
+    skillName: string;
+    requiredProficiency: number;
+    actualProficiency: number;
+    yearsOfExperience: number | null;
+  }>;
+  missingSkills: Array<{ skillId: string; skillName: string; requiredProficiency: number }>;
+}
+
+export interface AllocationListResponse {
+  data: Allocation[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface CreateAllocationPayload {
+  employeeId: string;
+  projectId: string;
+  resourceRequestId?: string;
+  allocationPercentage: number;
+  startDate: string;
+  endDate?: string;
+  notes?: string;
+}
+
+export interface UpdateAllocationPayload {
+  allocationPercentage?: number;
+  startDate?: string;
+  endDate?: string | null;
+  notes?: string;
+  reason?: string;
+}
+
+export interface DashboardRange {
+  from: string;
+  to: string;
+}
+
+export interface WorkforceDashboardResponse {
+  period: DashboardRange;
+  workforce: {
+    totalEmployees: number;
+    eligibleCapacity: number;
+    allocatedCapacity: number;
+    availableCapacity: number;
+    rawAllocatedCapacity: number;
+    utilizationPercentage: number;
+    availableEmployees: number;
+    partiallyAllocatedEmployees: number;
+    fullyAllocatedEmployees: number;
+  };
+  utilizationTrend: Array<{ name: string; utilization: number }>;
+  allocationDistribution: Array<{
+    projectId: string;
+    projectName: string;
+    projectCode?: string | null;
+    customer?: string | null;
+    employeeCount: number;
+    allocationPercentage: number;
+  }>;
+  upcomingAvailability: Array<{
+    employeeId: string;
+    employeeName: string;
+    title?: string | null;
+    availableFrom: string;
+    availableCapacity: number;
+  }>;
+  conflicts: Array<{
+    employeeId: string;
+    employeeName: string;
+    title?: string | null;
+    allocatedPercentage: number;
+    from: string;
+    to?: string | null;
+  }>;
+  requests: {
+    total: number;
+    pendingApprovals: {
+      total: number;
+      averageAgeDays: number;
+      items: Array<{
+        requestId: string;
+        title: string;
+        projectName: string;
+        priority: number;
+        submittedAt?: string | null;
+        ageDays?: number | null;
+      }>;
+    };
+    byStatus: Array<{ status: string; count: number }>;
+    byPriority: Array<{ status: string; count: number }>;
+    fulfillmentRisk: {
+      total: number;
+      overdue: number;
+      items: Array<{
+        requestId: string;
+        title: string;
+        projectName: string;
+        status: string;
+        priority: number;
+        expectedFulfillmentDate: string;
+        overdue: boolean;
+      }>;
+    };
+  };
+  upcomingAllocationEnds: Array<{
+    allocationId: string;
+    employeeId: string;
+    employeeName: string;
+    projectName: string;
+    endDate: string;
+    allocationPercentage: number;
+  }>;
+  assumptions: string[];
+}
+
+export interface EmployeeDashboardResponse {
+  period: DashboardRange;
+  profile: {
+    completionPercentage: number;
+    completedItems: number;
+    totalItems: number;
+    missingInformation: string[];
+    missingSkills: string[];
+    skills: Array<{
+      id: string;
+      name: string;
+      proficiencyLevel: number;
+      yearsOfExperience?: number | null;
+    }>;
+  };
+  allocations: {
+    current: Array<{
+      id: string;
+      resourceRequestId?: string | null;
+      title: string;
+      projectId?: string | null;
+      projectName: string;
+      customer?: string | null;
+      allocationPercentage: number;
+      startDate: string;
+      endDate?: string | null;
+      status: AllocationStatus;
+    }>;
+    future: Array<{
+      id: string;
+      resourceRequestId?: string | null;
+      title: string;
+      projectId?: string | null;
+      projectName: string;
+      customer?: string | null;
+      allocationPercentage: number;
+      startDate: string;
+      endDate?: string | null;
+      status: AllocationStatus;
+    }>;
+    availableCapacity: number;
+    currentAllocatedPercentage: number;
+    capacityConflict: boolean;
+  };
+  certificationAlerts: Array<{
+    id: string;
+    name: string;
+    expiryDate: string;
+    status: string;
+    expired: boolean;
+  }>;
+  opportunities: {
+    authorized: boolean;
+    items: Array<{
+      id: string;
+      title: string;
+      projectName: string;
+      dateRangeStart: string;
+      dateRangeEnd: string;
+      allocationPercentage: number;
+    }>;
+  };
+  assumptions: string[];
 }
 
 // -----------------------------------------------------------------------------
@@ -393,9 +764,240 @@ export const resourceRequestApi = {
       }
     ),
 
-  updateStatus: (requestId: string, status: RequestStatus) =>
+  getApprovalHistory: (requestId: string) =>
+    apiClient.get<ApprovalHistoryEntry[]>(`/resource-requests/${requestId}/approvals`),
+
+  updateStatus: (requestId: string, payload: UpdateRequestStatusPayload) =>
     apiClient.patch(
       `/resource-requests/${requestId}/status`,
-      { status }
+      payload
     ),
+};
+
+export const allocationApi = {
+  list: (params?: Record<string, string | number | undefined>) =>
+    apiClient.get<AllocationListResponse>("/allocations", { params }),
+  get: (id: string) => apiClient.get<Allocation & { history: AllocationHistoryEntry[]; auditLogs: unknown[] }>(`/allocations/${id}`),
+  matches: (resourceRequestId: string) =>
+    apiClient.get<{ resourceRequestId: string; candidates: AllocationCandidate[] }>(
+      `/allocations/matches/${resourceRequestId}`,
+    ),
+  create: (payload: CreateAllocationPayload) => apiClient.post<Allocation>("/allocations", payload),
+  update: (id: string, payload: UpdateAllocationPayload) =>
+    apiClient.put<Allocation>(`/allocations/${id}`, payload),
+  updateStatus: (id: string, status: AllocationStatus, reason?: string) =>
+    apiClient.patch<Allocation>(`/allocations/${id}/status`, { status, reason }),
+  cancel: (id: string) => apiClient.delete<Allocation>(`/allocations/${id}`),
+};
+
+export const analyticsApi = {
+  getWorkforceDashboard: (params: DashboardRange) =>
+    apiClient.get<WorkforceDashboardResponse>("/analytics/workforce", { params }),
+  getEmployeeDashboard: (params: DashboardRange) =>
+    apiClient.get<EmployeeDashboardResponse>("/analytics/employee", { params }),
+};
+
+// -----------------------------------------------------------------------------
+// Audit types and API (Section 5.6)
+// -----------------------------------------------------------------------------
+
+export interface AuditEvent {
+  id: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  actorId?: string | null;
+  actorDisplayName?: string | null;
+  timestamp: string;
+  correlationId?: string | null;
+  ipAddress?: string | null;
+  justification?: string | null;
+  before: unknown;
+  after: unknown;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface AuditListParams {
+  page?: number;
+  limit?: number;
+  entityType?: string;
+  entityId?: string;
+  action?: string;
+  actorId?: string;
+  correlationId?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface AuditListResponse {
+  data: AuditEvent[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export const auditApi = {
+  list: (params: AuditListParams) =>
+    apiClient.get<AuditListResponse>("/audit-logs", { params }),
+  get: (id: string) => apiClient.get<AuditEvent>(`/audit-logs/${id}`),
+};
+
+export interface InAppNotification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  resourceRequestId: string | null;
+  approvalHistoryId: string | null;
+  allocationHistoryId: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationListResponse {
+  data: InAppNotification[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export const notificationApi = {
+  list: (page = 1, limit = 20) =>
+    apiClient.get<NotificationListResponse>("/notifications", {
+      params: { page, limit },
+    }),
+  unreadCount: () =>
+    apiClient.get<{ count: number }>("/notifications/unread-count"),
+  markRead: (id: string) =>
+    apiClient.patch<{ id: string; readAt: string | null }>(
+      `/notifications/${encodeURIComponent(id)}/read`,
+    ),
+  markAllRead: () =>
+    apiClient.patch<{ updated: number }>("/notifications/read-all"),
+};
+
+export const BULK_IMPORT_MAX_FILE_BYTES = 2 * 1024 * 1024;
+
+export interface BulkRowMessage {
+  row?: number;
+  field?: string;
+  message: string;
+}
+
+export interface BulkRowValidationResult {
+  row: number;
+  employeeNumber: string;
+  valid: boolean;
+  errors: BulkRowMessage[];
+  warnings: BulkRowMessage[];
+}
+
+export interface BulkImportEmployeeGroup {
+  employeeNumber: string;
+  rows: number[];
+  profile: {
+    employeeNumber: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone?: string;
+    title?: string;
+    workMode: string;
+    shift?: string;
+    location?: string;
+    availabilityPercentage: number;
+    hireDate: string;
+  };
+  skills: Array<{
+    row: number;
+    name: string;
+    proficiencyLevel: number;
+    yearsOfExperience?: number;
+    primarySkill: boolean;
+  }>;
+  certifications: Array<{
+    row: number;
+    name: string;
+    issuingOrganization?: string;
+    issueDate: string;
+    expiryDate: string;
+    level: string;
+  }>;
+}
+
+export interface BulkValidationResult {
+  fileName: string;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  employeeCount: number;
+  results: BulkRowValidationResult[];
+  groups: BulkImportEmployeeGroup[];
+}
+
+export type BulkProcessedRowStatus =
+  | "PROCESSED"
+  | "VALIDATION_FAILED"
+  | "PROCESSING_FAILED"
+  | "SKIPPED_EXISTING_DATA";
+
+export interface BulkProcessedRowResult {
+  row: number;
+  employeeNumber: string;
+  status: BulkProcessedRowStatus;
+  employeeId?: string;
+  errors: Array<{ field?: string; message: string }>;
+  warnings: Array<{ field?: string; message: string }>;
+}
+
+export interface BulkImportReport {
+  fileName: string;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  processedRows: number;
+  failedProcessingRows: number;
+  employeesCreated: number;
+  employeesExtended: number;
+  skillsAdded: number;
+  certificationsAdded: number;
+  rows: BulkProcessedRowResult[];
+}
+
+const bulkImportFormData = (file: File, allowExisting: boolean) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("allowExisting", allowExisting ? "true" : "false");
+  return formData;
+};
+
+export const bulkImportApi = {
+  preview: (file: File, allowExisting: boolean) =>
+    apiClient.post<BulkValidationResult>(
+      "/employees/bulk-import/preview",
+      bulkImportFormData(file, allowExisting),
+      { headers: { "Content-Type": "multipart/form-data" } },
+    ),
+  process: (file: File, allowExisting: boolean) =>
+    apiClient.post<BulkImportReport>(
+      "/employees/bulk-import/process",
+      bulkImportFormData(file, allowExisting),
+      { headers: { "Content-Type": "multipart/form-data" } },
+    ),
+  processCsvReport: (file: File, allowExisting: boolean) =>
+    apiClient.post<Blob>(
+      "/employees/bulk-import/process",
+      bulkImportFormData(file, allowExisting),
+      {
+        params: { reportFormat: "csv" },
+        responseType: "blob",
+        headers: { "Content-Type": "multipart/form-data" },
+      },
+    ),
+  downloadTemplate: () =>
+    apiClient.get<Blob>("/employees/bulk-import/template", {
+      responseType: "blob",
+    }),
 };

@@ -1,52 +1,71 @@
-import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Query, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Query } from '@nestjs/common';
 import { AllocationService } from './allocation.service';
+import { MatchingService } from './matching.service';
 import { CreateAllocationDto } from './create-allocation.dto';
 import { UpdateAllocationDto } from './update-allocation.dto';
 import { StatusUpdateDto } from './status-update.dto';
 import { AllocationQueryDto } from './allocation-query.dto';
+import { RequirePermissions } from '../auth/require-permissions.decorator';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { AuthenticatedUser } from '../auth/auth.types';
 
 @Controller('allocations')
 export class AllocationController {
-  constructor(private readonly allocationService: AllocationService) {}
+  constructor(
+    private readonly allocationService: AllocationService,
+    private readonly matchingService: MatchingService,
+  ) {}
 
+  @RequirePermissions('allocations.read')
+  @Get('matches/:resourceRequestId')
+  async findMatches(@Param('resourceRequestId') resourceRequestId: string) {
+    return this.matchingService.findCandidates(resourceRequestId);
+  }
+
+  @RequirePermissions('allocations.read')
   @Get()
   async listAllocations(@Query() query: AllocationQueryDto) {
     return this.allocationService.listAllocations(query);
   }
 
+  @RequirePermissions('allocations.read')
   @Get(':id')
   async getAllocation(@Param('id') id: string) {
     return this.allocationService.getAllocation(id);
   }
 
+  @RequirePermissions('allocations.manage')
   @Post()
   async createAllocation(
     @Body() dto: CreateAllocationDto,
-    @Body('actorId') actorId: string,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.allocationService.createAllocation(dto, actorId);
+    return this.allocationService.createAllocation(dto, user.id);
   }
 
+  @RequirePermissions('allocations.manage')
   @Put(':id')
   async updateAllocation(
     @Param('id') id: string,
     @Body() dto: UpdateAllocationDto,
-    @Body('actorId') actorId: string,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.allocationService.updateAllocation(id, dto, actorId);
+    return this.allocationService.updateAllocation(id, dto, user.id);
   }
 
+  @RequirePermissions('allocations.manage')
   @Patch(':id/status')
   async updateAllocationStatus(
     @Param('id') id: string,
     @Body() dto: StatusUpdateDto,
-    @Body('actorId') actorId: string,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.allocationService.updateAllocationStatus(id, dto, actorId);
+    return this.allocationService.updateAllocationStatus(id, dto, user.id);
   }
 
+  @RequirePermissions('allocations.manage')
   @Delete(':id')
-  async cancelAllocation(@Param('id') id: string, @Body('actorId') actorId: string) {
-    return this.allocationService.cancelAllocation(id, actorId);
+  async cancelAllocation(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.allocationService.cancelAllocation(id, user.id);
   }
 }

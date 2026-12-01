@@ -1,4 +1,4 @@
-import { IsInt, Min, Max, IsPositive, IsNotEmpty, IsOptional } from 'class-validator';
+import { IsInt, Min, Max, IsOptional, IsPositive } from 'class-validator';
 
 export class UpdateSkillProficiencyDto {
   @IsInt()
@@ -7,7 +7,8 @@ export class UpdateSkillProficiencyDto {
   @IsPositive()
   proficiencyLevel: number;
 
-  @IsPositive()
+  @IsInt()
+  @Min(0)
   @IsOptional()
   yearsOfExperience?: number;
 }

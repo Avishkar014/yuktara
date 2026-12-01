@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsNotEmpty } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsNotEmpty, MaxLength } from 'class-validator';
 import { AllocationStatus } from './allocation.enum';
 
 export class StatusUpdateDto {
@@ -6,4 +6,9 @@ export class StatusUpdateDto {
   @IsNotEmpty()
   @IsEnum(AllocationStatus)
   status: AllocationStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
 }

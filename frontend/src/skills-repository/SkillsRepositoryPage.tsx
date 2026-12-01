@@ -15,7 +15,7 @@ import {
   MenuItem,
   Paper,
 } from "@mui/material";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { apiClient } from "../api/apiClient";
 
 interface Skill {
@@ -24,31 +24,49 @@ interface Skill {
   category: string;
   levelScale: string;
   employeeCount: number;
+  description?: string;
 }
 
 export const SkillsRepositoryPage = () => {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   const [filterCategory, setFilterCategory] = useState("");
 
-  useEffect(() => {
-    fetchSkills();
-  }, [filterCategory]);
-
-  const fetchSkills = async () => {
+  const fetchSkills = useCallback(async () => {
     try {
       setLoading(true);
+      setError(false);
 
       const response = await apiClient.get("/skills", {
         params: filterCategory ? { category: filterCategory } : undefined,
       });
 
-      setSkills(response.data);
+      const payload = response.data as Skill[] | { data?: Skill[] };
+      setSkills(Array.isArray(payload) ? payload : payload.data ?? []);
     } catch (error) {
       console.error("Error fetching skills:", error);
+      setError(true);
     } finally {
       setLoading(false);
     }
+  }, [filterCategory]);
+
+  useEffect(() => {
+    const timerId = window.setTimeout(() => void fetchSkills(), 0);
+    return () => window.clearTimeout(timerId);
+  }, [fetchSkills]);
+
+  const exportSkills = () => {
+    const csv = [["Skill", "Category", "Level scale", "Employees"], ...skills.map((skill) => [skill.name, skill.category, skill.levelScale, skill.employeeCount])]
+      .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","))
+      .join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "yuktara-skills.csv";
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const categoryChip = (category: string) => {
@@ -61,6 +79,10 @@ export const SkillsRepositoryPage = () => {
         <Typography variant="body2">Loading skills...</Typography>
       </Box>
     );
+  }
+
+  if (error) {
+    return <Container sx={{ pt: 6, textAlign: "center" }}><Typography color="error" sx={{ mb: 2 }}>Unable to load skills.</Typography><Button variant="contained" onClick={fetchSkills}>Retry</Button></Container>;
   }
 
   return (
@@ -91,10 +113,9 @@ export const SkillsRepositoryPage = () => {
             <MenuItem value="Technical">Technical</MenuItem>
             <MenuItem value="Soft Skill">Soft Skill</MenuItem>
             <MenuItem value="Leadership">Leadership</MenuItem>
-            <MenuItem value="Certification">Certification</MenuItem>
           </TextField>
 
-          <Button variant="outlined">Export</Button>
+          <Button variant="outlined" onClick={exportSkills} disabled={!skills.length}>Export</Button>
         </Box>
       </Box>
 
@@ -118,6 +139,7 @@ export const SkillsRepositoryPage = () => {
                 <TableCell>{skill.employeeCount}</TableCell>
               </TableRow>
             ))}
+            {skills.length === 0 && <TableRow><TableCell colSpan={4} align="center">No skills found.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </TableContainer>

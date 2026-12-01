@@ -7,9 +7,6 @@ class MandatorySkillInput {
   @IsNotEmpty()
   skillId: string;
 
-  @IsBoolean()
-  mandatory: boolean;
-
   @IsInt()
   @Min(1)
   @Max(5)
@@ -40,10 +37,6 @@ export class CreateResourceRequestDto {
   @IsNotEmpty()
   projectId: string;
 
-  @IsString()
-  @IsOptional()
-  requesterId?: string;
-
   @IsInt()
   @Min(1)
   headcount: number;
@@ -63,6 +56,10 @@ export class CreateResourceRequestDto {
   @IsString()
   @IsOptional()
   experienceRange?: string;
+
+  @IsString()
+  @IsOptional()
+  mandatoryCertificationName?: string;
 
   @IsEnum(WorkMode)
   @IsOptional()

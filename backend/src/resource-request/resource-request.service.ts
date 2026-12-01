@@ -1,71 +1,203 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuthenticatedUser } from '../auth/auth.types';
+import { ApprovalAction, NotificationType, Prisma, RequestStatus } from '@prisma/client';
 import { CreateResourceRequestDto } from './create-resource-request.dto';
 import { UpdateResourceRequestDto } from './update-resource-request.dto';
 import { AddMandatorySkillDto } from './add-mandatory-skill.dto';
 import { AddPreferredSkillDto } from './add-preferred-skill.dto';
 import { UpdateRequestSkillDto } from './update-request-skill.dto';
+import { UpdateRequestStatusDto } from './update-request-status.dto';
 import { validate } from 'class-validator';
 import { plainToInstance, classToPlain } from 'class-transformer';
+import { buildAuditRecord } from '../audit/audit-record';
 
 @Injectable()
 export class ResourceRequestService {
   constructor(@Inject(PrismaService) private prisma: PrismaService) {}
 
-  async createResourceRequest(data: CreateResourceRequestDto) {
+  private static readonly allowedTransitions: Record<RequestStatus, RequestStatus[]> = {
+    [RequestStatus.DRAFT]: [RequestStatus.SUBMITTED, RequestStatus.CANCELLED],
+    [RequestStatus.SUBMITTED]: [
+      RequestStatus.APPROVED,
+      RequestStatus.REJECTED,
+      RequestStatus.DRAFT,
+      RequestStatus.CANCELLED,
+      RequestStatus.EXPIRED,
+    ],
+    [RequestStatus.APPROVED]: [
+      RequestStatus.FULFILLED,
+      RequestStatus.CANCELLED,
+      RequestStatus.EXPIRED,
+    ],
+    [RequestStatus.REJECTED]: [RequestStatus.DRAFT],
+    [RequestStatus.FULFILLED]: [],
+    [RequestStatus.CANCELLED]: [],
+    [RequestStatus.EXPIRED]: [],
+  };
+
+  private static readonly actionByTargetStatus: Record<RequestStatus, ApprovalAction> = {
+    [RequestStatus.SUBMITTED]: ApprovalAction.SUBMIT,
+    [RequestStatus.APPROVED]: ApprovalAction.APPROVE,
+    [RequestStatus.REJECTED]: ApprovalAction.REJECT,
+    [RequestStatus.DRAFT]: ApprovalAction.RETURN_FOR_EDIT,
+    [RequestStatus.CANCELLED]: ApprovalAction.CANCEL,
+    [RequestStatus.FULFILLED]: ApprovalAction.FULFILL,
+    [RequestStatus.EXPIRED]: ApprovalAction.EXPIRE,
+  };
+
+  private static readonly notificationTypeByAction: Record<ApprovalAction, NotificationType> = {
+    [ApprovalAction.SUBMIT]: NotificationType.REQUEST_SUBMITTED,
+    [ApprovalAction.APPROVE]: NotificationType.REQUEST_APPROVED,
+    [ApprovalAction.REJECT]: NotificationType.REQUEST_REJECTED,
+    [ApprovalAction.RETURN_FOR_EDIT]: NotificationType.REQUEST_RETURNED,
+    [ApprovalAction.CANCEL]: NotificationType.REQUEST_CANCELLED,
+    [ApprovalAction.FULFILL]: NotificationType.REQUEST_FULFILLED,
+    [ApprovalAction.EXPIRE]: NotificationType.REQUEST_EXPIRED,
+  };
+
+  private static requiredPermissionFor(targetStatus: RequestStatus) {
+    if (
+      targetStatus === RequestStatus.APPROVED ||
+      targetStatus === RequestStatus.REJECTED ||
+      targetStatus === RequestStatus.FULFILLED ||
+      targetStatus === RequestStatus.EXPIRED
+    ) {
+      return 'requests.approve';
+    }
+
+    return 'requests.manage';
+  }
+
+  async createResourceRequest(
+    data: CreateResourceRequestDto,
+    requesterId: string,
+  ) {
     data = plainToInstance(CreateResourceRequestDto, data);
     const dtoErrors = await validate(data);
     if (dtoErrors.length > 0) {
       const errors = dtoErrors.map(e => Object.values(e.constraints || {}));
-      throw new Error('Validation failed: ' + JSON.stringify(errors));
+      throw new BadRequestException({
+        message: 'Validation failed',
+        errors,
+      });
     }
 
-    const project = await this.prisma.project.findUnique({
-      where: { id: data.projectId },
+    if (
+      data.status !== RequestStatus.DRAFT &&
+      data.status !== RequestStatus.SUBMITTED
+    ) {
+      throw new BadRequestException(
+        'New resource requests can only be created as DRAFT or SUBMITTED',
+      );
+    }
+
+    const requester = await this.prisma.user.findUnique({
+      where: { id: requesterId },
+      select: { id: true, displayName: true, email: true },
     });
 
-    if (!project) {
-      throw new Error('Project not found');
+    if (!requester) {
+      throw new NotFoundException('Authenticated requester not found');
     }
 
-    const resourceRequest = await this.prisma.resourceRequest.create({
-      data: {
-        projectId: data.projectId,
-        requesterId: data.requesterId,
-        title: data.title,
-        description: data.description,
-        headcount: data.headcount,
-        experienceRange: data.experienceRange,
-        allocationPercentage: data.allocationPercentage,
-        dateRangeStart: data.dateRangeStart,
-        dateRangeEnd: data.dateRangeEnd,
-        workMode: data.workMode,
-        location: data.location,
-        shift: data.shift,
-        priority: data.priority,
-        billingStatus: data.billingStatus,
-        businessJustification: data.businessJustification,
-        expectedFulfillmentDate: data.expectedFulfillmentDate,
-        status: data.status,
-        resourceRequestSkills: {
-          create: [
-            ...(data.mandatorySkills ?? []).map((s) => ({
-              skillId: s.skillId,
-              mandatory: true,
-              minimumProficiency: s.minimumProficiency,
-            })),
-            ...(data.preferredSkills ?? []).map((s) => ({
-              skillId: s.skillId,
-              mandatory: false,
-              minimumProficiency: s.minimumProficiency,
-            })),
-          ],
+    const result = await this.prisma.$transaction(async (tx) => {
+      const project = await tx.project.findUnique({
+        where: { id: data.projectId },
+      });
+
+      if (!project) {
+        throw new NotFoundException('Project not found');
+      }
+
+      const resourceRequest = await tx.resourceRequest.create({
+        data: {
+          projectId: data.projectId,
+          requesterId,
+          title: data.title,
+          description: data.description,
+          headcount: data.headcount,
+          experienceRange: data.experienceRange,
+          mandatoryCertificationName: data.mandatoryCertificationName,
+          allocationPercentage: data.allocationPercentage,
+          dateRangeStart: data.dateRangeStart,
+          dateRangeEnd: data.dateRangeEnd,
+          workMode: data.workMode,
+          location: data.location,
+          shift: data.shift,
+          priority: data.priority,
+          billingStatus: data.billingStatus,
+          businessJustification: data.businessJustification,
+          expectedFulfillmentDate: data.expectedFulfillmentDate,
+          status: data.status,
+          resourceRequestSkills: {
+            create: [
+              ...(data.mandatorySkills ?? []).map((s) => ({
+                skillId: s.skillId,
+                mandatory: true,
+                minimumProficiency: s.minimumProficiency,
+              })),
+              ...(data.preferredSkills ?? []).map((s) => ({
+                skillId: s.skillId,
+                mandatory: false,
+                minimumProficiency: s.minimumProficiency,
+              })),
+            ],
+          },
         },
-      },
-    });
+      });
 
-    return classToPlain(resourceRequest) as any;
+      const notificationRows: Prisma.NotificationCreateManyInput[] = [];
+      if (data.status === RequestStatus.SUBMITTED) {
+        const history = await tx.approvalHistory.create({
+          data: {
+            resourceRequestId: resourceRequest.id,
+            previousStatus: RequestStatus.DRAFT,
+            newStatus: RequestStatus.SUBMITTED,
+            action: ApprovalAction.SUBMIT,
+            actorId: requester.id,
+            actorDisplayName: requester.displayName,
+            actorEmail: requester.email,
+            comment: data.businessJustification ?? null,
+          },
+        });
+
+        const recipients = await this.findApproverRecipientIds(tx);
+        if (recipients.length > 0) {
+          notificationRows.push(...recipients.map((userId) => ({
+              userId,
+              type: NotificationType.REQUEST_SUBMITTED,
+              title: 'Resource request submitted',
+              message: `"${resourceRequest.title}" was submitted for approval.`,
+              resourceRequestId: resourceRequest.id,
+              approvalHistoryId: history.id,
+            })));
+        }
+      }
+
+      await tx.auditLog.create({
+        data: buildAuditRecord({
+          entityType: 'RESOURCE_REQUEST',
+          entityId: resourceRequest.id,
+          action: 'CREATE',
+          actorId: requester.id,
+          actorDisplayName: requester.displayName,
+          after: resourceRequest,
+          justification: data.businessJustification ?? null,
+        }),
+      });
+
+      return { resourceRequest, notificationRows };
+    });
+    await this.createNotificationsBestEffort(result.notificationRows);
+    return classToPlain(result.resourceRequest) as any;
   }
 
   async getResourceRequest(id: string) {
@@ -132,18 +264,20 @@ export class ResourceRequestService {
   async updateResourceRequest(
     id: string,
     data: UpdateResourceRequestDto,
+    actor: AuthenticatedUser,
   ) {
-    const existing = await this.prisma.resourceRequest.findUnique({
-      where: { id },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.resourceRequest.findUnique({
+        where: { id },
+      });
 
-    if (!existing) {
-      throw new NotFoundException('Resource request not found');
-    }
+      if (!existing) {
+        throw new NotFoundException('Resource request not found');
+      }
 
-    const updated = await this.prisma.resourceRequest.update({
-      where: { id },
-      data: {
+      const updated = await tx.resourceRequest.update({
+        where: { id },
+        data: {
         ...(data.title !== undefined && { title: data.title }),
         ...(data.description !== undefined && { description: data.description }),
         ...(data.headcount !== undefined && { headcount: data.headcount }),
@@ -165,90 +299,420 @@ export class ResourceRequestService {
         ...(data.expectedFulfillmentDate !== undefined && {
           expectedFulfillmentDate: data.expectedFulfillmentDate,
         }),
-        ...(data.status !== undefined && { status: data.status }),
         ...(data.experienceRange !== undefined && {
           experienceRange: data.experienceRange,
         }),
+        ...(data.mandatoryCertificationName !== undefined && {
+          mandatoryCertificationName: data.mandatoryCertificationName,
+        }),
+      },
+      });
+
+      await tx.auditLog.create({
+        data: buildAuditRecord({
+          entityType: 'RESOURCE_REQUEST',
+          entityId: id,
+          action: 'UPDATE',
+          actorId: actor.id,
+          actorDisplayName: actor.displayName,
+          before: existing,
+          after: updated,
+          justification: data.businessJustification ?? null,
+        }),
+      });
+
+      return classToPlain(updated) as any;
+    });
+  }
+
+  async updateResourceRequestStatus(
+    id: string,
+    data: UpdateRequestStatusDto,
+    actor: AuthenticatedUser,
+  ) {
+    const targetStatus = data.status;
+    const rejectionReason = data.rejectionReason?.trim();
+    const comment = data.comment?.trim();
+
+    if (targetStatus === RequestStatus.REJECTED && !rejectionReason) {
+      throw new BadRequestException(
+        'A rejection reason of at least 10 characters is required',
+      );
+    }
+
+    if (targetStatus !== RequestStatus.REJECTED && rejectionReason) {
+      throw new BadRequestException(
+        'rejectionReason can only be provided when rejecting a request',
+      );
+    }
+
+    const requiredPermission =
+      ResourceRequestService.requiredPermissionFor(targetStatus);
+    if (!actor.permissions.includes(requiredPermission)) {
+      throw new ForbiddenException(
+        `Permission "${requiredPermission}" is required to move a request to ${targetStatus}`,
+      );
+    }
+
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const existing = await tx.resourceRequest.findUnique({
+          where: { id },
+        });
+
+        if (!existing) {
+          throw new NotFoundException('Resource request not found');
+        }
+
+        if (existing.status === targetStatus) {
+          throw new ConflictException(
+            `Resource request is already ${targetStatus}`,
+          );
+        }
+
+        const allowedTargets =
+          ResourceRequestService.allowedTransitions[existing.status] ?? [];
+        if (!allowedTargets.includes(targetStatus)) {
+          throw new BadRequestException(
+            `Invalid status transition from ${existing.status} to ${targetStatus}`,
+          );
+        }
+
+        const updatedCount = await tx.resourceRequest.updateMany({
+          where: { id, status: existing.status },
+          data: { status: targetStatus },
+        });
+
+        if (updatedCount.count !== 1) {
+          throw new ConflictException(
+            'Resource request status changed while this action was being processed',
+          );
+        }
+
+        const action =
+          ResourceRequestService.actionByTargetStatus[targetStatus];
+        const history = await tx.approvalHistory.create({
+          data: {
+            resourceRequestId: id,
+            previousStatus: existing.status,
+            newStatus: targetStatus,
+            action,
+            actorId: actor.id,
+            actorDisplayName: actor.displayName,
+            actorEmail: actor.email,
+            comment: comment || null,
+            rejectionReason: rejectionReason || null,
+          },
+        });
+
+        const recipientIds = await this.findNotificationRecipientIds(
+          tx,
+          existing,
+          targetStatus,
+          actor.id,
+        );
+
+        const notificationRows: Prisma.NotificationCreateManyInput[] =
+          recipientIds.map((userId) => ({
+              userId,
+              type: ResourceRequestService.notificationTypeByAction[action],
+              title: this.notificationTitle(action),
+              message: this.notificationMessage(
+                existing,
+                targetStatus,
+                action,
+                rejectionReason,
+                comment,
+              ),
+              resourceRequestId: existing.id,
+              approvalHistoryId: history.id,
+            }));
+
+        const updated = await tx.resourceRequest.findUnique({
+          where: { id },
+          include: {
+            project: true,
+            resourceRequestSkills: { include: { skill: true } },
+          },
+        });
+
+        await tx.auditLog.create({
+          data: buildAuditRecord({
+            entityType: 'RESOURCE_REQUEST',
+            entityId: id,
+            action,
+            actorId: actor.id,
+            actorDisplayName: actor.displayName,
+            before: { status: existing.status },
+            after: { status: targetStatus },
+            justification: rejectionReason || comment || null,
+            metadata: {
+              approvalHistoryId: history.id,
+              previousStatus: existing.status,
+              newStatus: targetStatus,
+            },
+          }),
+        });
+
+        return {
+          response: classToPlain({
+          ...updated,
+          lastApproval: history,
+          }) as any,
+          notificationRows,
+        };
+      },
+      { maxWait: 5000, timeout: 10000 },
+    );
+    await this.createNotificationsBestEffort(result.notificationRows);
+    return result.response;
+  }
+
+  private async createNotificationsBestEffort(
+    data: Prisma.NotificationCreateManyInput[],
+  ) {
+    if (!data.length) return;
+    try {
+      await this.prisma.notification.createMany({ data, skipDuplicates: true });
+    } catch {
+      // Core workflow and its audit history are already committed; delivery is best-effort.
+    }
+  }
+
+  async getApprovalHistory(id: string) {
+    const existing = await this.prisma.resourceRequest.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('Resource request not found');
+    }
+
+    const history = await this.prisma.approvalHistory.findMany({
+      where: { resourceRequestId: id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        resourceRequestId: true,
+        previousStatus: true,
+        newStatus: true,
+        action: true,
+        actorId: true,
+        actorDisplayName: true,
+        actorEmail: true,
+        comment: true,
+        rejectionReason: true,
+        createdAt: true,
       },
     });
 
-    return classToPlain(updated) as any;
+    return history;
+  }
+
+  private async findApproverRecipientIds(tx: Prisma.TransactionClient) {
+    const approvers = await tx.user.findMany({
+      where: {
+        status: 'ACTIVE',
+        userRoles: {
+          some: {
+            role: {
+              rolePermissions: {
+                some: { permission: { key: 'requests.approve' } },
+              },
+            },
+          },
+        },
+      },
+      select: { id: true },
+    });
+
+    return approvers.map((approver) => approver.id);
+  }
+
+  private async findNotificationRecipientIds(
+    tx: Prisma.TransactionClient,
+    request: { id: string; requesterId: string | null; title: string },
+    targetStatus: RequestStatus,
+    actorId: string,
+  ) {
+    const recipientIds = new Set<string>();
+
+    if (request.requesterId) {
+      const requester = await tx.user.findUnique({
+        where: { id: request.requesterId },
+        select: { id: true, status: true },
+      });
+      if (requester && requester.status === 'ACTIVE') {
+        recipientIds.add(requester.id);
+      }
+    }
+
+    if (
+      targetStatus === RequestStatus.SUBMITTED ||
+      targetStatus === RequestStatus.CANCELLED
+    ) {
+      const approvers = await this.findApproverRecipientIds(tx);
+      approvers.forEach((approverId) => {
+        if (approverId !== actorId) {
+          recipientIds.add(approverId);
+        }
+      });
+    }
+
+    return Array.from(recipientIds);
+  }
+
+  private notificationTitle(action: ApprovalAction) {
+    const titles: Record<ApprovalAction, string> = {
+      [ApprovalAction.SUBMIT]: 'Resource request submitted',
+      [ApprovalAction.APPROVE]: 'Resource request approved',
+      [ApprovalAction.REJECT]: 'Resource request rejected',
+      [ApprovalAction.RETURN_FOR_EDIT]: 'Resource request returned for edits',
+      [ApprovalAction.CANCEL]: 'Resource request cancelled',
+      [ApprovalAction.FULFILL]: 'Resource request fulfilled',
+      [ApprovalAction.EXPIRE]: 'Resource request expired',
+    };
+    return titles[action];
+  }
+
+  private notificationMessage(
+    request: { title: string },
+    targetStatus: RequestStatus,
+    action: ApprovalAction,
+    rejectionReason?: string,
+    comment?: string,
+  ) {
+    const base = `"${request.title}" is now ${targetStatus}.`;
+    if (action === ApprovalAction.REJECT && rejectionReason) {
+      return `${base} Reason: ${rejectionReason}`;
+    }
+    if (comment) {
+      return `${base} ${comment}`;
+    }
+    return base;
   }
 
   async addMandatorySkill(
     id: string,
     body: { skillId: string; mandatory: boolean; minimumProficiency: number },
+    actor?: { id: string; displayName?: string },
   ) {
-    const resourceRequest = await this.prisma.resourceRequest.findUnique({
-      where: { id },
+    return this.prisma.$transaction(async (tx) => {
+      const resourceRequest = await tx.resourceRequest.findUnique({
+        where: { id },
+      });
+
+      if (!resourceRequest) {
+        throw new NotFoundException('Resource request not found');
+      }
+
+      const resourceRequestSkill = await tx.resourceRequestSkill.create({
+        data: {
+          resourceRequestId: id,
+          skillId: body.skillId,
+          mandatory: body.mandatory,
+          minimumProficiency: body.minimumProficiency,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: buildAuditRecord({
+          entityType: 'RESOURCE_REQUEST_SKILL',
+          entityId: resourceRequestSkill.id,
+          action: 'CREATE',
+          actorId: actor?.id ?? null,
+          actorDisplayName: actor?.displayName ?? null,
+          after: resourceRequestSkill,
+          metadata: { resourceRequestId: id },
+        }),
+      });
+
+      return classToPlain(resourceRequestSkill) as any;
     });
-
-    if (!resourceRequest) {
-      throw new NotFoundException('Resource request not found');
-    }
-
-    const resourceRequestSkill = await this.prisma.resourceRequestSkill.create({
-      data: {
-        resourceRequestId: id,
-        skillId: body.skillId,
-        mandatory: body.mandatory,
-        minimumProficiency: body.minimumProficiency,
-      },
-    });
-
-    return classToPlain(resourceRequestSkill) as any;
   }
 
   async updateRequestSkill(
     id: string,
     skillId: string,
     body: { minimumProficiency?: number; mandatory?: boolean },
+    actor?: { id: string; displayName?: string },
   ) {
-    const resourceRequestSkill = await this.prisma.resourceRequestSkill.findFirst({
-      where: {
-        resourceRequestId: id,
-        skillId,
-      },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const resourceRequestSkill = await tx.resourceRequestSkill.findFirst({
+        where: {
+          resourceRequestId: id,
+          skillId,
+        },
+      });
 
-    if (!resourceRequestSkill) {
-      throw new NotFoundException('Resource request skill not found');
-    }
+      if (!resourceRequestSkill) {
+        throw new NotFoundException('Resource request skill not found');
+      }
 
-    const updated = await this.prisma.resourceRequestSkill.update({
-      where: { id: resourceRequestSkill.id },
-      data: {
-        ...(body.minimumProficiency !== undefined && {
-          minimumProficiency: body.minimumProficiency,
+      const updated = await tx.resourceRequestSkill.update({
+        where: { id: resourceRequestSkill.id },
+        data: {
+          ...(body.minimumProficiency !== undefined && {
+            minimumProficiency: body.minimumProficiency,
+          }),
+          ...(body.mandatory !== undefined && { mandatory: body.mandatory }),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: buildAuditRecord({
+          entityType: 'RESOURCE_REQUEST_SKILL',
+          entityId: resourceRequestSkill.id,
+          action: 'UPDATE',
+          actorId: actor?.id ?? null,
+          actorDisplayName: actor?.displayName ?? null,
+          before: resourceRequestSkill,
+          after: updated,
+          metadata: { resourceRequestId: id },
         }),
-        ...(body.mandatory !== undefined && { mandatory: body.mandatory }),
-      },
-    });
+      });
 
-    return classToPlain(updated) as any;
+      return classToPlain(updated) as any;
+    });
   }
 
   async removeRequestSkill(
     id: string,
     skillId: string,
     mandatory: boolean,
+    actor?: { id: string; displayName?: string },
   ) {
-    const resourceRequestSkill = await this.prisma.resourceRequestSkill.findFirst({
-      where: {
-        resourceRequestId: id,
-        skillId,
-        mandatory,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const resourceRequestSkill = await tx.resourceRequestSkill.findFirst({
+        where: {
+          resourceRequestId: id,
+          skillId,
+          mandatory,
+        },
+      });
+
+      if (!resourceRequestSkill) {
+        throw new NotFoundException('Resource request skill not found');
+      }
+
+      await tx.resourceRequestSkill.delete({
+        where: { id: resourceRequestSkill.id },
+      });
+
+      await tx.auditLog.create({
+        data: buildAuditRecord({
+          entityType: 'RESOURCE_REQUEST_SKILL',
+          entityId: resourceRequestSkill.id,
+          action: 'DELETE',
+          actorId: actor?.id ?? null,
+          actorDisplayName: actor?.displayName ?? null,
+          before: resourceRequestSkill,
+          metadata: { resourceRequestId: id },
+        }),
+      });
+
+      return { success: true };
     });
-
-    if (!resourceRequestSkill) {
-      throw new NotFoundException('Resource request skill not found');
-    }
-
-    await this.prisma.resourceRequestSkill.delete({
-      where: { id: resourceRequestSkill.id },
-    });
-
-    return { success: true };
   }
 }

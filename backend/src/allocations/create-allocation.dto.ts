@@ -1,5 +1,6 @@
-import { IsString, IsOptional, IsEnum, IsDate, Min, Max, IsPositive, IsNotEmpty, IsBoolean } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsDate, Min, Max, IsPositive, IsNotEmpty } from 'class-validator';
 import { WorkMode, Shift } from '@prisma/client';
+import { Type } from 'class-transformer';
 
 export class CreateAllocationDto {
   @IsString()
@@ -14,15 +15,19 @@ export class CreateAllocationDto {
   @IsString()
   resourceRequestId?: string;
 
-  @IsDate()
   @IsOptional()
+  @Type(() => Date)
+  @IsDate()
   startDate?: Date;
 
-  @IsDate()
   @IsOptional()
+  @Type(() => Date)
+  @IsDate()
   endDate?: Date;
 
   @IsPositive()
+  @Min(1)
+  @Max(100)
   @IsOptional()
   allocationPercentage?: number = 100;
 

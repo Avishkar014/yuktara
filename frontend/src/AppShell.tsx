@@ -3,11 +3,10 @@ import type { ReactNode } from "react";
 import {
   AppBar,
   Avatar,
-  Badge,
   Box,
   CssBaseline,
   Drawer,
-  IconButton,
+  Button,
   List,
   ListItemButton,
   ListItemText,
@@ -15,33 +14,45 @@ import {
   Typography,
 } from "@mui/material";
 import {
-  Notifications as NotificationsIcon,
+  Home as HomeIcon,
+  People as PeopleIcon,
+  Assignment as AssignmentIcon,
+  Layers as LayersIcon,
+  Work as WorkIcon,
+  Insights as InsightsIcon,
+  History as HistoryIcon,
   Person as PersonIcon,
+  UploadFile as UploadFileIcon,
+  AccountCircle as AccountCircleIcon,
 } from "@mui/icons-material";
 import { NavLink, useLocation } from "react-router-dom";
+import { useAuth } from "./auth/AuthProvider";
+import { NotificationsMenu } from "./notifications/NotificationsMenu";
 
 interface AppShellProps {
   children: ReactNode;
-  hasUnreadNotifications?: number;
 }
 
 const navigationItems = [
-  { label: "Employees", path: "/employee-directory" },
-  { label: "Skills", path: "/skills-repository" },
-  { label: "Requests", path: "/resource-requests" },
-  { label: "Allocations", path: "/allocations" },
-  { label: "Projects", path: "/projects" },
-  { label: "Analytics", path: "/analytics" },
-  { label: "Audit Logs", path: "/audit-logs" },
+  { label: "Dashboard", path: "/", icon: <HomeIcon fontSize="small" />, permissions: [] as string[] },
+  { label: "Employees", path: "/employee-directory", icon: <PeopleIcon fontSize="small" />, permissions: ["employees.read.all", "employees.read.own"] },
+  { label: "My Profile", path: "/my-profile", icon: <AccountCircleIcon fontSize="small" />, permissions: ["employees.read.own"], requiresEmployeeProfile: true },
+  { label: "Bulk Upload", path: "/employees/bulk-upload", icon: <UploadFileIcon fontSize="small" />, permissions: ["employees.manage"] },
+  { label: "Skills", path: "/skills-repository", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
+  { label: "Requests", path: "/resource-requests", icon: <AssignmentIcon fontSize="small" />, permissions: ["requests.read"] },
+  { label: "Allocations", path: "/allocations", icon: <WorkIcon fontSize="small" />, permissions: ["allocations.read"] },
+  { label: "Projects", path: "/projects", icon: <WorkIcon fontSize="small" />, permissions: ["projects.read"] },
+  { label: "Analytics", path: "/analytics", icon: <InsightsIcon fontSize="small" />, permissions: ["analytics.read"] },
+  { label: "Audit Logs", path: "/audit-logs", icon: <HistoryIcon fontSize="small" />, permissions: ["audit.read"] },
 ];
 
 const DRAWER_WIDTH = 240;
 
 export const AppShell = ({
   children,
-  hasUnreadNotifications = 0,
 }: AppShellProps) => {
   const location = useLocation();
+  const { user, logout, hasPermission } = useAuth();
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
@@ -49,32 +60,71 @@ export const AppShell = ({
 
       <AppBar
         position="fixed"
-        elevation={1}
+        elevation={0}
         sx={{
           zIndex: (theme) => theme.zIndex.drawer + 1,
-          bgcolor: "background.paper",
-          color: "text.primary",
+          background: "linear-gradient(90deg, #312e81 0%, #4f46e5 52%, #0891b2 100%)",
+          color: "#ffffff",
+          boxShadow: "0 12px 30px rgba(49, 46, 129, 0.22)",
         }}
       >
         <Toolbar sx={{ justifyContent: "space-between" }}>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>            YUKTARA
-          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <Box
+              aria-hidden
+              sx={{
+                width: 34,
+                height: 34,
+                borderRadius: "12px",
+                display: "grid",
+                placeItems: "center",
+                background: "linear-gradient(135deg, #22d3ee, #a78bfa)",
+                color: "#312e81",
+                fontWeight: 900,
+                boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.35)",
+              }}
+            >
+              Y
+            </Box>
+            <Typography variant="h6" sx={{ fontWeight: 900, letterSpacing: "0.08em" }}>
+              YUKTARA
+            </Typography>
+          </Box>
 
           <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-            {hasUnreadNotifications > 0 && (
-              <IconButton
-                color="inherit"
-                aria-label={`${hasUnreadNotifications} unread notifications`}
-              >
-                <Badge badgeContent={hasUnreadNotifications} color="error">
-                  <NotificationsIcon />
-                </Badge>
-              </IconButton>
-            )}
+            <NotificationsMenu />
 
-            <Avatar aria-label="User profile">
+            <Box sx={{ display: { xs: "none", sm: "block" }, textAlign: "right" }}>
+              <Typography variant="body2" sx={{ fontWeight: 800 }}>
+                {user?.displayName}
+              </Typography>
+              <Typography variant="caption" sx={{ color: "rgba(255,255,255,0.78)" }}>
+                {user?.roles.join(", ") || "Authenticated user"}
+              </Typography>
+            </Box>
+            <Avatar
+              aria-label={`${user?.displayName || "User"} profile`}
+              sx={{
+                bgcolor: "#22d3ee",
+                color: "#164e63",
+                fontWeight: 900,
+                border: "2px solid rgba(255,255,255,0.55)",
+              }}
+            >
               <PersonIcon />
             </Avatar>
+            <Button
+              color="inherit"
+              onClick={() => void logout()}
+              sx={{
+                border: "1px solid rgba(255,255,255,0.38)",
+                borderRadius: 999,
+                px: 2,
+                "&:hover": { bgcolor: "rgba(255,255,255,0.16)" },
+              }}
+            >
+              Sign out
+            </Button>
           </Box>
         </Toolbar>
       </AppBar>
@@ -94,17 +144,27 @@ export const AppShell = ({
               boxSizing: "border-box",
               position: "relative",
               height: "100%",
-              borderRight: 1,
-              borderColor: "divider",
+              background: "linear-gradient(180deg, #ffffff 0%, #f8faff 100%)",
+              borderRight: "1px solid #dbe4f0",
+              boxShadow: "8px 0 28px rgba(16, 26, 51, 0.05)",
             },
           }}
         >
           <Box sx={{ overflowY: "auto", py: 2 }}>
+            <Box sx={{ px: 2, pb: 2, pt: 1 }}>
+              <Typography variant="caption" sx={{ color: "#64748b", fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase" }}>
+                Operations
+              </Typography>
+            </Box>
             <List>
-              {navigationItems.map((item) => {
+              {navigationItems.filter((item) =>
+                hasPermission(item.permissions) &&
+                (!item.requiresEmployeeProfile || Boolean(user?.employeeId)),
+              ).map((item) => {
                 const isActive =
-                  location.pathname === item.path ||
-                  location.pathname.startsWith(`${item.path}/`);
+                  item.path === "/"
+                    ? location.pathname === "/"
+                    : location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
 
                 return (
                   <NavLink
@@ -120,14 +180,20 @@ export const AppShell = ({
                       sx={{
                         mx: 1,
                         mb: 0.5,
-                        borderRadius: 1,
+                        borderRadius: 2,
+                        color: "#334155",
+                        "&:hover": { bgcolor: "#eef2ff" },
                         "&.Mui-selected": {
-                          bgcolor: "action.selected",
-                          fontWeight: 600,
+                          background: "linear-gradient(90deg, rgba(79,70,229,0.16), rgba(8,145,178,0.12))",
+                          color: "#312e81",
+                          fontWeight: 900,
+                          borderLeft: "3px solid #4f46e5",
+                          "& .MuiSvgIcon-root": { color: "#4f46e5" },
                         },
                       }}
                     >
-                      <ListItemText primary={item.label} />
+                      {item.icon}
+                      <ListItemText sx={{ ml: 1 }} primary={item.label} />
                     </ListItemButton>
                   </NavLink>
                 );

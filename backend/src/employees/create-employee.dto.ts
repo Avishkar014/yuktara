@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsDate, IsEmail, Min, Max, IsPositive, IsNotEmpty } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsDate, IsEmail, Min, Max, IsNumber, IsNotEmpty } from 'class-validator';
 import { WorkMode, Shift } from '@prisma/client';
 import { Type } from 'class-transformer';
 
@@ -40,7 +40,9 @@ export class CreateEmployeeDto {
   @IsOptional()
   location?: string;
 
-  @IsPositive()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
   @IsOptional()
   availabilityPercentage?: number = 100;
 
@@ -51,4 +53,8 @@ export class CreateEmployeeDto {
   @IsString()
   @IsOptional()
   currentAllocationId?: string;
+
+  @IsString()
+  @IsOptional()
+  careerInterests?: string;
 }

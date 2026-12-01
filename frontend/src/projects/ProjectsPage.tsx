@@ -16,7 +16,7 @@ import {
   MenuItem,
   Paper,
 } from "@mui/material";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 interface Project {
   id: string;
@@ -24,45 +24,61 @@ interface Project {
   code: string;
   customer: string;
   description: string;
-  startDate: string;
-  endDate: string;
+  startDate?: string;
+  endDate?: string;
   status: string;
+  resourceRequestCount?: number;
 }
 
 export const ProjectsPage = () => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
   const [filterStatus, setFilterStatus] = useState("");
 
-  useEffect(() => {
-    fetchProjects();
-  }, [filterStatus]);
-
-  const fetchProjects = async () => {
+  const fetchProjects = useCallback(async () => {
     try {
       setLoading(true);
+      setError(false);
 
       const response = await apiClient.get("/projects", {
         params: filterStatus ? { status: filterStatus } : undefined,
       });
 
-      setProjects(response.data);
+      const payload = response.data as Project[] | { data?: Project[] };
+      setProjects(Array.isArray(payload) ? payload : payload.data ?? []);
     } catch (error) {
       console.error("Error fetching projects:", error);
+      setError(true);
     } finally {
       setLoading(false);
     }
+  }, [filterStatus]);
+
+  useEffect(() => {
+    const timerId = window.setTimeout(() => void fetchProjects(), 0);
+    return () => window.clearTimeout(timerId);
+  }, [fetchProjects]);
+
+  const exportProjects = () => {
+    const csv = [["Project", "Code", "Customer", "Status"], ...projects.map((project) => [project.name, project.code, project.customer, project.status])]
+      .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","))
+      .join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "yuktara-projects.csv";
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const statusChip = (status: string) => {
     const colorMap: Record<string, "default" | "warning" | "success" | "error"> = {
-      DRAFT: "default",
-      SUBMITTED: "warning",
-      APPROVED: "success",
-      REJECTED: "error",
-      FULFILLED: "success",
+      ACTIVE: "success",
+      PLANNING: "warning",
+      ON_HOLD: "default",
+      COMPLETED: "default",
       CANCELLED: "default",
-      EXPIRED: "default",
     };
 
     return (
@@ -80,6 +96,10 @@ export const ProjectsPage = () => {
         <Typography variant="body2">Loading projects...</Typography>
       </Box>
     );
+  }
+
+  if (error) {
+    return <Container sx={{ pt: 6, textAlign: "center" }}><Typography color="error" sx={{ mb: 2 }}>Unable to load projects.</Typography><Button variant="contained" onClick={fetchProjects}>Retry</Button></Container>;
   }
 
   return (
@@ -108,15 +128,14 @@ export const ProjectsPage = () => {
           sx={{ minWidth: 200 }}
         >
           <MenuItem value="">All</MenuItem>
-          <MenuItem value="DRAFT">Draft</MenuItem>
-          <MenuItem value="SUBMITTED">Submitted</MenuItem>
-          <MenuItem value="APPROVED">Approved</MenuItem>
-          <MenuItem value="FULFILLED">Fulfilled</MenuItem>
+          <MenuItem value="ACTIVE">Active</MenuItem>
+          <MenuItem value="PLANNING">Planning</MenuItem>
+          <MenuItem value="ON_HOLD">On Hold</MenuItem>
+          <MenuItem value="COMPLETED">Completed</MenuItem>
           <MenuItem value="CANCELLED">Cancelled</MenuItem>
-          <MenuItem value="EXPIRED">Expired</MenuItem>
         </TextField>
 
-        <Button variant="outlined">Export</Button>
+        <Button variant="outlined" onClick={exportProjects} disabled={!projects.length}>Export</Button>
       </Box>
 
       <TableContainer component={Paper}>
@@ -145,6 +164,7 @@ export const ProjectsPage = () => {
                 <TableCell>{statusChip(project.status)}</TableCell>
               </TableRow>
             ))}
+            {projects.length === 0 && <TableRow><TableCell colSpan={7} align="center">No projects found.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </TableContainer>

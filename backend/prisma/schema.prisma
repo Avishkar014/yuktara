@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -34,6 +33,7 @@ enum AllocationStatus {
   CONFIRMED
   RELEASED
   CANCELLED
+  COMPLETED
 }
 
 enum CertificationLevel {
@@ -43,142 +43,352 @@ enum CertificationLevel {
   ACADEMIC
 }
 
-model ResourceRequest {
-  id                    String                @id @default(uuid())
-  projectId             String
-  requesterId           String?
-  title                 String
-  description           String?
-  headcount             Int
-  experienceRange       String?
-  allocationPercentage  Float                 @default(100)
-  dateRangeStart        DateTime
-  dateRangeEnd          DateTime
-  workMode              WorkMode
-  location              String
-  shift                 Shift?
-  priority              Int                   @default(5)
-  billingStatus         String?
-  businessJustification String?
-  status                RequestStatus         @default(DRAFT)
-  createdAt             DateTime              @default(now())
-  updatedAt             DateTime              @updatedAt
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  LOCKED
+}
 
-  project               Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  allocations           Allocation[]          @relation("ResourceRequestAllocations")
+enum ApprovalAction {
+  SUBMIT
+  APPROVE
+  REJECT
+  RETURN_FOR_EDIT
+  CANCEL
+  FULFILL
+  EXPIRE
+}
+
+enum NotificationType {
+  REQUEST_SUBMITTED
+  REQUEST_APPROVED
+  REQUEST_REJECTED
+  REQUEST_RETURNED
+  REQUEST_CANCELLED
+  REQUEST_FULFILLED
+  REQUEST_EXPIRED
+  ALLOCATION_CREATED
+  ALLOCATION_UPDATED
+  ALLOCATION_CANCELLED
+}
+
+model User {
+  id                  String              @id @default(uuid())
+  email               String              @unique
+  passwordHash        String
+  displayName         String
+  status              UserStatus          @default(ACTIVE)
+  employeeId          String?             @unique
+  lastLoginAt         DateTime?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  employee            Employee?           @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  userRoles           UserRole[]
+  refreshSessions     RefreshSession[]
+  approvalHistories   ApprovalHistory[]
+  notifications       Notification[]
+  allocationHistories AllocationHistory[] @relation("AllocationHistoryActor")
+
+  @@index([status])
+}
+
+model Role {
+  id              String           @id @default(uuid())
+  name            String           @unique
+  description     String?
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+}
+
+model Permission {
+  id              String           @id @default(uuid())
+  key             String           @unique
+  description     String?
+  rolePermissions RolePermission[]
+}
+
+model UserRole {
+  userId     String
+  roleId     String
+  assignedAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+model RefreshSession {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model ResourceRequest {
+  id                         String        @id @default(uuid())
+  projectId                  String
+  requesterId                String?
+  title                      String
+  description                String?
+  headcount                  Int
+  experienceRange            String?
+  mandatoryCertificationName String?
+  allocationPercentage       Float         @default(100)
+  dateRangeStart             DateTime
+  dateRangeEnd               DateTime
+  workMode                   WorkMode
+  location                   String
+  shift                      Shift?
+  priority                   Int           @default(5)
+  billingStatus              String?
+  businessJustification      String?
+  expectedFulfillmentDate    DateTime?
+  status                     RequestStatus @default(DRAFT)
+  createdAt                  DateTime      @default(now())
+  updatedAt                  DateTime      @updatedAt
+
+  project               Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  allocations           Allocation[]           @relation("ResourceRequestAllocations")
   resourceRequestSkills ResourceRequestSkill[] @relation("ResourceRequestSkills")
+  approvalHistories     ApprovalHistory[]
+  allocationHistories   AllocationHistory[]
+  notifications         Notification[]
 
   @@index([projectId])
   @@index([status])
   @@index([priority])
 }
 
-model ResourceRequestSkill {
-  id              String @id @default(uuid())
-  skillId         String
-  mandatory       Boolean
-  minimumProficiency Int
+model ApprovalHistory {
+  id                String         @id @default(uuid())
   resourceRequestId String
+  previousStatus    RequestStatus
+  newStatus         RequestStatus
+  action            ApprovalAction
+  actorId           String
+  actorDisplayName  String
+  actorEmail        String
+  comment           String?
+  rejectionReason   String?
+  createdAt         DateTime       @default(now())
+
+  resourceRequest ResourceRequest @relation(fields: [resourceRequestId], references: [id], onDelete: Cascade)
+  actor           User            @relation(fields: [actorId], references: [id])
+  notifications   Notification[]
+
+  @@index([resourceRequestId, createdAt])
+  @@index([actorId])
+}
+
+model Notification {
+  id                  String           @id @default(uuid())
+  userId              String
+  type                NotificationType
+  title               String
+  message             String
+  resourceRequestId   String?
+  approvalHistoryId   String?
+  allocationHistoryId String?
+  readAt              DateTime?
+  createdAt           DateTime         @default(now())
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resourceRequest   ResourceRequest?   @relation(fields: [resourceRequestId], references: [id], onDelete: Cascade)
+  approvalHistory   ApprovalHistory?   @relation(fields: [approvalHistoryId], references: [id], onDelete: Cascade)
+  allocationHistory AllocationHistory? @relation(fields: [allocationHistoryId], references: [id], onDelete: Cascade)
+
+  @@unique([approvalHistoryId, userId, type])
+  @@unique([allocationHistoryId, userId, type])
+  @@index([userId, readAt, createdAt])
+  @@index([resourceRequestId])
+}
+
+model ResourceRequestSkill {
+  id                 String  @id @default(uuid())
+  skillId            String
+  mandatory          Boolean
+  minimumProficiency Int
+  resourceRequestId  String
 
   resourceRequest ResourceRequest @relation("ResourceRequestSkills", fields: [resourceRequestId], references: [id])
-  skill           Skill @relation("ResourceRequestSkills", fields: [skillId], references: [id])
+  skill           Skill           @relation("ResourceRequestSkills", fields: [skillId], references: [id])
 
   @@index([resourceRequestId])
   @@index([skillId])
 }
 
 model Employee {
-  id                String @id @default(uuid())
-  employeeNumber    String @unique
-  firstName         String
-  lastName          String
-  email             String @unique
-  phone             String? @unique
-  title             String?
-  workMode          WorkMode
-  shift             Shift?
-  location          String?
-  availabilityPercentage Float @default(100)
-  hireDate          DateTime
-  status            String
-  currentAllocationId String? @unique
+  id                     String   @id @default(uuid())
+  employeeNumber         String   @unique
+  firstName              String
+  lastName               String
+  email                  String   @unique
+  phone                  String?  @unique
+  title                  String?
+  workMode               WorkMode
+  shift                  Shift?
+  location               String?
+  availabilityPercentage Float    @default(100)
+  hireDate               DateTime
+  status                 String
+  currentAllocationId    String?  @unique
+  careerInterests        String?
 
-  currentAllocation Allocation? @relation("CurrentAllocation", fields: [currentAllocationId], references: [id])
- allocations Allocation[] @relation("EmployeeAllocations")
-    
-  skills              EmployeeSkill[] @relation("EmployeeSkills")
-  certifications      Certification[] @relation("EmployeeCertifications")
+  currentAllocation Allocation?  @relation("CurrentAllocation", fields: [currentAllocationId], references: [id])
+  allocations       Allocation[] @relation("EmployeeAllocations")
+
+  skills              EmployeeSkill[]     @relation("EmployeeSkills")
+  certifications      Certification[]     @relation("EmployeeCertifications")
+  allocationHistories AllocationHistory[]
+  user                User?
 }
 
 model Allocation {
-  id               String @id @default(uuid())
-  employeeId       String
-  resourceRequestId String?
+  id                   String           @id @default(uuid())
+  employeeId           String
+  resourceRequestId    String?
   allocationPercentage Float
-  startDate        DateTime
-  endDate          DateTime?
-  notes            String?
-  status           AllocationStatus @default(CONFIRMED)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  startDate            DateTime
+  endDate              DateTime?
+  notes                String?
+  status               AllocationStatus @default(CONFIRMED)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
 
-  employee         Employee @relation("EmployeeAllocations", fields: [employeeId], references: [id])
-  resourceRequest  ResourceRequest? @relation("ResourceRequestAllocations", fields: [resourceRequestId], references: [id])
-  auditLogs        AuditLog[] @relation("AuditLogEntries")
-  currentAllocation Employee? @relation("CurrentAllocation")
+  employee          Employee            @relation("EmployeeAllocations", fields: [employeeId], references: [id])
+  resourceRequest   ResourceRequest?    @relation("ResourceRequestAllocations", fields: [resourceRequestId], references: [id])
+  auditLogs         AuditLog[]          @relation("AuditLogEntries")
+  currentAllocation Employee?           @relation("CurrentAllocation")
+  history           AllocationHistory[]
+}
+
+model AllocationHistory {
+  id                 String            @id @default(uuid())
+  allocationId       String
+  employeeId         String
+  resourceRequestId  String?
+  previousPercentage Float?
+  newPercentage      Float?
+  previousStartDate  DateTime?
+  newStartDate       DateTime?
+  previousEndDate    DateTime?
+  newEndDate         DateTime?
+  previousStatus     AllocationStatus?
+  newStatus          AllocationStatus
+  reason             String?
+  actorId            String
+  createdAt          DateTime          @default(now())
+
+  allocation      Allocation       @relation(fields: [allocationId], references: [id], onDelete: Cascade)
+  employee        Employee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  resourceRequest ResourceRequest? @relation(fields: [resourceRequestId], references: [id], onDelete: SetNull)
+  actor           User             @relation("AllocationHistoryActor", fields: [actorId], references: [id], onDelete: Restrict)
+  notifications   Notification[]
+
+  @@index([allocationId, createdAt])
+  @@index([employeeId, createdAt])
+  @@index([resourceRequestId])
 }
 
 model Project {
-  id              String @id @default(uuid())
-  name            String
-  customer        String?
+  id               String            @id @default(uuid())
+  name             String
+  code             String?           @unique
+  customer         String?
+  description      String?
+  startDate        DateTime?
+  endDate          DateTime?
+  status           String            @default("ACTIVE")
   resourceRequests ResourceRequest[]
 }
 
 model Skill {
-  id              String @id @default(uuid())
-  name            String
-  description     String?
-  employeeSkills  EmployeeSkill[] @relation("EmployeeSkills")
+  id                    String                 @id @default(uuid())
+  name                  String
+  description           String?
+  category              String                 @default("Technical")
+  levelScale            String                 @default("1-5")
+  employeeSkills        EmployeeSkill[]        @relation("EmployeeSkills")
   resourceRequestSkills ResourceRequestSkill[] @relation("ResourceRequestSkills")
 }
 
 model EmployeeSkill {
-  id              String @id @default(uuid())
-  employeeId      String
-  skillId         String
-  proficiencyLevel Int
+  id                String  @id @default(uuid())
+  employeeId        String
+  skillId           String
+  proficiencyLevel  Int
   yearsOfExperience Int?
-  primarySkill    Boolean @default(false)
+  primarySkill      Boolean @default(false)
+
+  employee Employee @relation("EmployeeSkills", fields: [employeeId], references: [id])
+  skill    Skill    @relation("EmployeeSkills", fields: [skillId], references: [id])
 
   @@unique([employeeId, skillId])
-
-  employee        Employee @relation("EmployeeSkills", fields: [employeeId], references: [id])
-  skill           Skill @relation("EmployeeSkills", fields: [skillId], references: [id])
 }
 
 model Certification {
-  id              String @id @default(uuid())
-  employeeId      String
-  name            String
+  id                  String   @id @default(uuid())
+  employeeId          String
+  name                String
   issuingOrganization String?
-  issueDate       DateTime
-  expiryDate      DateTime
-  level           String?
-  status          String
-  notes           String?
+  issueDate           DateTime
+  expiryDate          DateTime
+  level               String?
+  status              String
+  notes               String?
 
-  employee        Employee @relation("EmployeeCertifications", fields: [employeeId], references: [id])
+  employee Employee @relation("EmployeeCertifications", fields: [employeeId], references: [id])
+
+  @@unique([employeeId, name])
 }
 
 model AuditLog {
-  id              String @id @default(uuid())
-  entityType      String
-  entityId        String
-  action          String
-  beforeValue     String?
-  afterValue      String?
-  actorId         String?
-  timestamp       DateTime @default(now())
-  allocations        Allocation[] @relation("AuditLogEntries")
+  id               String       @id @default(uuid())
+  entityType       String
+  entityId         String
+  action           String
+  beforeValue      String?
+  afterValue       String?
+  actorId          String?
+  actorDisplayName String?
+  ipAddress        String?
+  correlationId    String?
+  justification    String?
+  metadata         Json?
+  timestamp        DateTime     @default(now())
+  allocations      Allocation[] @relation("AuditLogEntries")
+
+  @@index([entityType, timestamp])
+  @@index([entityId])
+  @@index([action])
+  @@index([actorId])
+  @@index([correlationId])
+  @@index([timestamp])
+}
+
+model AuditRetentionPolicy {
+  id            String   @id @default(uuid())
+  entityType    String   @unique
+  retentionDays Int?
+  reason        String?
+  updatedBy     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }

@@ -3,11 +3,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { UseMutationOptions } from "@tanstack/react-query";
 
 import { resourceRequestApi } from "../api/apiClient";
-import type { RequestStatus, ResourceRequest } from "../api/apiClient";
+import type { ResourceRequest, UpdateRequestStatusPayload } from "../api/apiClient";
 
-type StatusVariables = {
-  status: RequestStatus;
-};
+type StatusVariables = UpdateRequestStatusPayload;
 
 type StatusMutationOptions = Omit<
   UseMutationOptions<ResourceRequest, Error, StatusVariables>,
@@ -28,10 +26,10 @@ export const useUpdateResourceRequestStatus = (
 
   return useMutation<ResourceRequest, Error, StatusVariables>({
     ...options,
-    mutationFn: async ({ status }) => {
+    mutationFn: async (payload) => {
       const response = await resourceRequestApi.updateStatus(
         requestId,
-        status,
+        payload,
       );
       return response.data;
     },
@@ -42,6 +40,9 @@ export const useUpdateResourceRequestStatus = (
         }),
         queryClient.invalidateQueries({
           queryKey: ["/resource-requests", requestId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["/resource-requests", requestId, "approvals"],
         }),
       ]);
 

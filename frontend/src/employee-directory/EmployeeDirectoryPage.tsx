@@ -14,10 +14,13 @@ import {
   MenuItem,
   Typography,
   CssBaseline,
+  Button,
 } from "@mui/material";
 import type { ChipProps } from "@mui/material";
 import { useEmployeesList } from "../queries/useEmployeesList";
 import type { Employee } from "../api/apiClient";
+import { Link } from "react-router-dom";
+import { useAuth } from "../auth/AuthProvider";
 
 type ChipColor = NonNullable<ChipProps["color"]>;
 
@@ -71,9 +74,12 @@ const ShiftChip = ({ shift }: { shift: string }) => {
 };
 
 export const EmployeeDirectoryPage = () => {
-  const { data: listData, isLoading, isError } = useEmployeesList();
+  const [filterStatus, setFilterStatus] = useState("ACTIVE");
+  const { data: listData, isLoading, isError } = useEmployeesList({
+    params: { status: filterStatus as "ACTIVE" | "INACTIVE", limit: 100 },
+  });
+  const { hasPermission } = useAuth();
 
-  const [filterStatus, setFilterStatus] = useState("");
   const [filterWorkMode, setFilterWorkMode] = useState("");
   const [filterShift, setFilterShift] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -113,7 +119,10 @@ export const EmployeeDirectoryPage = () => {
 
       <Container sx={{ pt: 3, pb: 4 }}>
         <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-          Employee Directory
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+            Employee Directory
+            {hasPermission(["employees.manage"]) && <Button component={Link} to="/employees/new" variant="contained">Add employee</Button>}
+          </Box>
         </Typography>
 
         <Box
@@ -132,7 +141,6 @@ export const EmployeeDirectoryPage = () => {
             size="small"
             sx={{ minWidth: 180 }}
           >
-            <MenuItem value="">All Statuses</MenuItem>
             <MenuItem value="ACTIVE">Active</MenuItem>
             <MenuItem value="INACTIVE">Inactive</MenuItem>
             <MenuItem value="ON_LEAVE">On Leave</MenuItem>
@@ -220,7 +228,7 @@ export const EmployeeDirectoryPage = () => {
                 <TableBody>
                   {filteredEmployees.map((emp) => (
                     <TableRow key={emp.id} hover>
-                      <TableCell>{emp.employeeNumber}</TableCell>
+                      <TableCell><Button component={Link} to={`/employees/${emp.id}`} size="small">{emp.employeeNumber}</Button></TableCell>
                       <TableCell>
                         {emp.firstName} {emp.lastName}
                       </TableCell>
