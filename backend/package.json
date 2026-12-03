@@ -9,6 +9,7 @@
     "dev": "npx nest start --watch",
     "build": "nest build",
     "test": "jest",
+    "test:rbac": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.rbac.config.cjs --runInBand",
     "auth:bootstrap-admin": "node scripts/bootstrap-admin.js"
   },
   "jest": {
@@ -19,6 +20,10 @@
     ],
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "<rootDir>/auth/rbac.authorization.spec.ts"
+    ],
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },

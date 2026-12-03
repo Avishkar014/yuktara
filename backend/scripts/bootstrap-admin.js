@@ -28,10 +28,13 @@ const permissions = [
   'requests.manage',
   'requests.approve',
   'allocations.read',
+  'allocations.initiate',
   'allocations.manage',
   'projects.read',
+  'projects.manage',
   'analytics.read',
   'audit.read',
+  'users.manage',
 ];
 
 const rolePermissions = {
@@ -48,7 +51,9 @@ const rolePermissions = {
     'requests.read',
     'requests.manage',
     'allocations.read',
+    'allocations.initiate',
     'projects.read',
+    'projects.manage',
   ],
   RESOURCE_MANAGER: [
     'employees.read.all',
@@ -57,11 +62,18 @@ const rolePermissions = {
     'requests.read',
     'requests.approve',
     'allocations.read',
+    'allocations.initiate',
     'allocations.manage',
     'projects.read',
+    'projects.manage',
     'analytics.read',
   ],
   LEARNING_DEVELOPMENT: [
+    'employees.read.all',
+    'skills.read',
+    'skills.manage',
+  ],
+  LEARNING_AND_DEVELOPMENT: [
     'employees.read.all',
     'skills.read',
     'skills.manage',

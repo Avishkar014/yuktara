@@ -14,9 +14,17 @@ import {
   TextField,
   MenuItem,
   Paper,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Alert,
+  Stack,
 } from "@mui/material";
 import { useState, useEffect, useCallback } from "react";
 import { apiClient } from "../api/apiClient";
+import { skillApi } from "../api/apiClient";
+import { useAuth } from "../auth/AuthProvider";
 
 interface Skill {
   id: string;
@@ -28,10 +36,21 @@ interface Skill {
 }
 
 export const SkillsRepositoryPage = () => {
+  const { hasPermission } = useAuth();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [filterCategory, setFilterCategory] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
+  const [form, setForm] = useState({
+    name: "",
+    category: "Technical",
+    levelScale: "1-5",
+    description: "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const fetchSkills = useCallback(async () => {
     try {
@@ -71,6 +90,58 @@ export const SkillsRepositoryPage = () => {
 
   const categoryChip = (category: string) => {
     return <Chip label={category} size="small" />;
+  };
+
+  const openCreateDialog = () => {
+    setEditingSkill(null);
+    setForm({
+      name: "",
+      category: "Technical",
+      levelScale: "1-5",
+      description: "",
+    });
+    setSaveError("");
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (skill: Skill) => {
+    setEditingSkill(skill);
+    setForm({
+      name: skill.name,
+      category: skill.category,
+      levelScale: skill.levelScale,
+      description: skill.description ?? "",
+    });
+    setSaveError("");
+    setDialogOpen(true);
+  };
+
+  const saveSkill = async () => {
+    if (form.name.trim().length < 2) {
+      setSaveError("Skill name must contain at least 2 characters.");
+      return;
+    }
+    setSaving(true);
+    setSaveError("");
+    try {
+      if (editingSkill) {
+        await skillApi.update(editingSkill.id, form);
+      } else {
+        await skillApi.create(form);
+      }
+      setDialogOpen(false);
+      await fetchSkills();
+    } catch (error) {
+      const message = (error as { response?: { data?: { message?: unknown } } })
+        ?.response?.data?.message;
+      setSaveError(
+        typeof message === "string"
+          ? message
+          : "The skill could not be saved. Please try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (loading) {
@@ -116,6 +187,11 @@ export const SkillsRepositoryPage = () => {
           </TextField>
 
           <Button variant="outlined" onClick={exportSkills} disabled={!skills.length}>Export</Button>
+          {hasPermission(["skills.manage"]) && (
+            <Button variant="contained" onClick={openCreateDialog}>
+              Add skill
+            </Button>
+          )}
         </Box>
       </Box>
 
@@ -127,6 +203,7 @@ export const SkillsRepositoryPage = () => {
               <TableCell>Category</TableCell>
               <TableCell>Level Scale</TableCell>
               <TableCell>Employees</TableCell>
+              {hasPermission(["skills.manage"]) && <TableCell>Actions</TableCell>}
             </TableRow>
           </TableHead>
 
@@ -137,12 +214,97 @@ export const SkillsRepositoryPage = () => {
                 <TableCell>{categoryChip(skill.category)}</TableCell>
                 <TableCell>{skill.levelScale}</TableCell>
                 <TableCell>{skill.employeeCount}</TableCell>
+                {hasPermission(["skills.manage"]) && (
+                  <TableCell>
+                    <Button size="small" onClick={() => openEditDialog(skill)}>
+                      Edit
+                    </Button>
+                  </TableCell>
+                )}
               </TableRow>
             ))}
-            {skills.length === 0 && <TableRow><TableCell colSpan={4} align="center">No skills found.</TableCell></TableRow>}
+              {skills.length === 0 && (
+                <TableRow>
+                  <TableCell
+                    colSpan={hasPermission(["skills.manage"]) ? 5 : 4}
+                    align="center"
+                  >
+                    No skills found.
+                  </TableCell>
+                </TableRow>
+              )}
           </TableBody>
         </Table>
       </TableContainer>
+
+      <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>
+          {editingSkill ? `Edit ${editingSkill.name}` : "Add skill"}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            {saveError && <Alert severity="error">{saveError}</Alert>}
+            <TextField
+              label="Skill name"
+              value={form.name}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, name: event.target.value }))
+              }
+              required
+              fullWidth
+            />
+            <TextField
+              label="Category"
+              value={form.category}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  category: event.target.value,
+                }))
+              }
+              required
+              fullWidth
+            />
+            <TextField
+              label="Level scale"
+              value={form.levelScale}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  levelScale: event.target.value,
+                }))
+              }
+              required
+              fullWidth
+            />
+            <TextField
+              label="Description"
+              value={form.description}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  description: event.target.value,
+                }))
+              }
+              multiline
+              minRows={3}
+              fullWidth
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void saveSkill()}
+            disabled={saving}
+          >
+            {saving ? "Saving..." : "Save skill"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   );
 };

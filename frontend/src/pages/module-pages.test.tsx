@@ -11,6 +11,16 @@ vi.mock("../api/apiClient", () => ({
   },
 }));
 
+vi.mock("../auth/AuthProvider", () => ({
+  useAuth: () => ({ hasPermission: () => false }),
+}));
+
+vi.mock("../queries/useProjectMutations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../queries/useProjectMutations")>()),
+  useCreateProject: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateProject: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
 describe("repository module pages", () => {
   beforeEach(() => vi.clearAllMocks());
 

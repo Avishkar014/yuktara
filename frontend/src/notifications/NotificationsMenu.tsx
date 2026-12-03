@@ -55,9 +55,12 @@ export function NotificationsMenu() {
   }, []);
 
   useEffect(() => {
-    void refreshCount();
+    const initialTimer = window.setTimeout(() => void refreshCount(), 0);
     const timer = window.setInterval(() => void refreshCount(), 60_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+    };
   }, [refreshCount]);
 
   const markAllRead = async () => {

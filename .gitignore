@@ -86,6 +86,7 @@ Thumbs.db
 
 # Dotenv
 .env*
+!backend/.env.example
 
 # Yarn Berry
 .yarn/

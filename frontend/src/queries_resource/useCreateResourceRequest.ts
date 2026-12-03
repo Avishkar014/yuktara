@@ -1,5 +1,5 @@
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { UseMutationOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
@@ -36,20 +36,23 @@ type UpdateOptions = Omit<
   >["onSuccess"];
 };
 
-const createResourceRequestSchema = z.object({
-  title: z.string().min(1, "Title is required"),
-  description: z.string().optional(),
+export const resourceRequestFormSchema = z.object({
+  title: z.string().trim().min(1, "Title is required"),
+  description: z.string().trim().optional(),
+  projectId: z.string().min(1, "Project is required"),
   headcount: z.number().int().min(1, "Headcount must be at least 1"),
-  allocationPercentage: z.number().int().min(0).max(100).default(100),
-  dateRangeStart: z.string().optional(),
+  allocationPercentage: z.number().int().min(1).max(100),
+  dateRangeStart: z.string().min(1, "Start date is required"),
   dateRangeEnd: z.string().optional(),
   workMode: z.enum(["ON_SITE", "REMOTE", "HYBRID"]),
   shift: z.enum(["MORNING", "AFTERNOON", "NIGHT"]),
   location: z.string().optional(),
-  priority: z.number().int().min(1).max(10).default(5),
+  priority: z.number().int().min(1).max(10),
   billingStatus: z.string().optional(),
   businessJustification: z.string().optional(),
   expectedFulfillmentDate: z.string().optional(),
+  experienceRange: z.string().optional(),
+  mandatoryCertificationName: z.string().optional(),
   status: z.enum([
     "DRAFT",
     "SUBMITTED",
@@ -58,7 +61,7 @@ const createResourceRequestSchema = z.object({
     "FULFILLED",
     "CANCELLED",
     "EXPIRED",
-  ]).default("DRAFT"),
+  ]),
   mandatorySkills: z.array(z.object({
     skillId: z.string().min(1, "Skill is required"),
     minimumProficiency: z.number().int().min(1).max(5),
@@ -67,14 +70,46 @@ const createResourceRequestSchema = z.object({
     skillId: z.string().min(1, "Skill is required"),
     minimumProficiency: z.number().int().min(1).max(5).optional(),
   })).default([]),
+}).superRefine((data, context) => {
+  if (data.dateRangeEnd && data.dateRangeEnd < data.dateRangeStart) {
+    context.addIssue({
+      code: "custom",
+      path: ["dateRangeEnd"],
+      message: "End date must be on or after the start date",
+    });
+  }
+  if (
+    data.expectedFulfillmentDate &&
+    data.expectedFulfillmentDate < data.dateRangeStart
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["expectedFulfillmentDate"],
+      message: "Expected fulfilment date cannot be before the start date",
+    });
+  }
+
+  const skillIds = [
+    ...data.mandatorySkills.map((skill) => skill.skillId),
+    ...data.preferredSkills.map((skill) => skill.skillId),
+  ];
+  if (new Set(skillIds).size !== skillIds.length) {
+    context.addIssue({
+      code: "custom",
+      path: ["mandatorySkills"],
+      message: "A skill cannot be listed as both mandatory and preferred",
+    });
+  }
 });
 
+const createResourceRequestSchema = resourceRequestFormSchema;
+
 const updateResourceRequestSchema = z.object({
-  title: z.string().min(1, "Title is required").optional(),
-  description: z.string().optional(),
-  headcount: z.number().int().min(1).optional(),
-  allocationPercentage: z.number().int().min(0).max(100).optional(),
-  dateRangeStart: z.string().optional(),
+  title: z.string().trim().min(1, "Title is required").optional(),
+  description: z.string().trim().optional(),
+  headcount: z.number().int().min(1, "Headcount must be at least 1").optional(),
+  allocationPercentage: z.number().int().min(1).max(100).optional(),
+  dateRangeStart: z.string().min(1, "Start date is required").optional(),
   dateRangeEnd: z.string().optional(),
   workMode: z.enum(["ON_SITE", "REMOTE", "HYBRID"]).optional(),
   shift: z.enum(["MORNING", "AFTERNOON", "NIGHT"]).optional(),
@@ -83,28 +118,34 @@ const updateResourceRequestSchema = z.object({
   billingStatus: z.string().optional(),
   businessJustification: z.string().optional(),
   expectedFulfillmentDate: z.string().optional(),
-  status: z.enum([
-    "DRAFT",
-    "SUBMITTED",
-    "APPROVED",
-    "REJECTED",
-    "FULFILLED",
-    "CANCELLED",
-    "EXPIRED",
-  ]).optional(),
-  mandatorySkills: z.array(z.object({
-    skillId: z.string().min(1, "Skill is required"),
-    minimumProficiency: z.number().int().min(1).max(5),
-  })).optional(),
-  preferredSkills: z.array(z.object({
-    skillId: z.string().min(1, "Skill is required"),
-    minimumProficiency: z.number().int().min(1).max(5).optional(),
-  })).optional(),
+  experienceRange: z.string().optional(),
+  mandatoryCertificationName: z.string().optional(),
+}).superRefine((data, context) => {
+  if (data.dateRangeStart && data.dateRangeEnd && data.dateRangeEnd < data.dateRangeStart) {
+    context.addIssue({
+      code: "custom",
+      path: ["dateRangeEnd"],
+      message: "End date must be on or after the start date",
+    });
+  }
+  if (
+    data.dateRangeStart &&
+    data.expectedFulfillmentDate &&
+    data.expectedFulfillmentDate < data.dateRangeStart
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["expectedFulfillmentDate"],
+      message: "Expected fulfilment date cannot be before the start date",
+    });
+  }
 });
 
 export const useCreateResourceRequest = (
   options: CreateOptions = {},
 ) => {
+  const queryClient = useQueryClient();
+
   return useMutation<ResourceRequest, Error, ResourceRequestFormData>({
     ...options,
     mutationFn: async (data) => {
@@ -115,6 +156,12 @@ export const useCreateResourceRequest = (
       return response.data;
     },
     onSuccess: async (data, variables, onMutateResult, context) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/resource-requests"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["/resource-requests", data.id],
+        }),
+      ]);
       await options.onSuccess?.(
         data,
         variables,
@@ -128,6 +175,8 @@ export const useCreateResourceRequest = (
 export const useUpdateResourceRequest = (
   options: UpdateOptions = {},
 ) => {
+  const queryClient = useQueryClient();
+
   return useMutation<ResourceRequest, Error, UpdateVariables>({
     ...options,
     mutationFn: async ({ id, data }) => {
@@ -139,6 +188,12 @@ export const useUpdateResourceRequest = (
       return response.data;
     },
     onSuccess: async (data, variables, onMutateResult, context) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/resource-requests"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["/resource-requests", variables.id],
+        }),
+      ]);
       await options.onSuccess?.(
         data,
         variables,

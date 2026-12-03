@@ -6,6 +6,15 @@ import { BadRequestException } from '@nestjs/common';
 import { MAX_FILE_BYTES } from './bulk-import.schema';
 import { parseBulkFile } from './file-parser';
 
+// Loading ExcelJS costs ~2.4s on a cold module cache (it pulls in the whole
+// spreadsheet dependency tree); parsing an already-loaded workbook costs ~60ms.
+// The module is therefore loaded once here, outside any test's timed body, so
+// the XLSX assertion measures parsing rather than one-time module
+// initialization. Under parallel test-worker CPU contention that cold load
+// could otherwise exceed Jest's 5s default timeout and fail the suite
+// non-deterministically.
+const ExcelJS = require('exceljs');
+
 const csv = [
   'employeeNumber,firstName,lastName,email,hireDate',
   'E1001,Asha,Rao,asha@example.test,2024-01-01',
@@ -35,8 +44,6 @@ describe('bulk-import file parser', () => {
   });
 
   it('accepts a readable XLSX workbook', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const ExcelJS = require('exceljs');
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Employees');
     sheet.addRow([

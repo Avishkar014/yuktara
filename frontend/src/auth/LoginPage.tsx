@@ -9,20 +9,20 @@ import {
   Typography,
 } from "@mui/material";
 import { useState, type FormEvent } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "./AuthProvider";
+import { landingPathForRoles } from "./roles";
 
 export function LoginPage() {
-  const { status, login } = useAuth();
+  const { status, login, user } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   if (status === "authenticated") {
-    return <Navigate to="/" replace />;
+    return <Navigate to={landingPathForRoles(user?.roles)} replace />;
   }
 
   const handleSubmit = async (event: FormEvent) => {
@@ -31,9 +31,8 @@ export function LoginPage() {
     setSubmitting(true);
 
     try {
-      await login(email.trim(), password);
-      const destination = (location.state as { from?: string } | null)?.from;
-      navigate(destination || "/", { replace: true });
+      const sessionUser = await login(email.trim(), password);
+      navigate(landingPathForRoles(sessionUser.roles), { replace: true });
     } catch {
       setError("The email or password is incorrect, or the account is unavailable.");
     } finally {

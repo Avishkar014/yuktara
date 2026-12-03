@@ -44,6 +44,7 @@ export class ResourceRequestController {
   async listResourceRequests(
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @CurrentUser() user: AuthenticatedUser,
     @Query('projectId') projectId?: string,
     @Query('status') status?: string,
   ) {
@@ -52,19 +53,35 @@ export class ResourceRequestController {
       limit,
       projectId,
       status,
+      {
+        requesterId: user.id,
+        canReadAll: this.canReadAll(user),
+      },
     );
   }
 
   @RequirePermissions('requests.read')
   @Get(':id')
-  async getResourceRequest(@Param('id') id: string) {
-    return this.resourceRequestService.getResourceRequest(id);
+  async getResourceRequest(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.resourceRequestService.getResourceRequest(id, {
+      requesterId: user.id,
+      canReadAll: this.canReadAll(user),
+    });
   }
 
   @RequirePermissions('requests.read')
   @Get(':id/approvals')
-  async getApprovalHistory(@Param('id') id: string) {
-    return this.resourceRequestService.getApprovalHistory(id);
+  async getApprovalHistory(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.resourceRequestService.getApprovalHistory(id, {
+      requesterId: user.id,
+      canReadAll: this.canReadAll(user),
+    });
   }
 
   @RequirePermissions('requests.manage')
@@ -124,6 +141,16 @@ export class ResourceRequestController {
       id,
       dto,
       user,
+    );
+  }
+
+  private canReadAll(user: AuthenticatedUser) {
+    return (
+      user.roles.some((role) =>
+        ['PROJECT_MANAGER', 'RESOURCE_MANAGER', 'ADMIN'].includes(role),
+      ) ||
+      user.permissions.includes('requests.manage') ||
+      user.permissions.includes('requests.approve')
     );
   }
 }

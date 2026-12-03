@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateAllocationDto } from './create-allocation.dto';
@@ -317,11 +318,18 @@ export class AllocationService {
     return result.allocation;
   }
 
-  async listAllocations(query: AllocationQueryDto) {
+  async listAllocations(
+    query: AllocationQueryDto,
+    viewer?: { employeeId: string | null; canReadAll: boolean },
+  ) {
     const page = Math.max(Number(query.page) || 1, 1);
     const limit = Math.min(Math.max(Number(query.limit) || 10, 1), 100);
 
     const where: any = {};
+
+    if (viewer && !viewer.canReadAll) {
+      where.employeeId = viewer.employeeId || '__no_employee_profile__';
+    }
 
     if (query.status) {
       where.status = query.status;
@@ -408,7 +416,10 @@ export class AllocationService {
     };
   }
 
-  async getAllocation(id: string) {
+  async getAllocation(
+    id: string,
+    viewer?: { employeeId: string | null; canReadAll: boolean },
+  ) {
     const allocation = await this.prisma.allocation.findUnique({
       where: { id },
       include: {
@@ -441,6 +452,15 @@ export class AllocationService {
     });
 
     if (!allocation) throw new NotFoundException('Allocation not found');
+    if (
+      viewer &&
+      !viewer.canReadAll &&
+      allocation.employeeId !== viewer.employeeId
+    ) {
+      throw new ForbiddenException(
+        'You do not have permission to view this allocation',
+      );
+    }
 
     const auditLogs = await this.prisma.auditLog.findMany({
       where: { entityId: id, entityType: 'ALLOCATION' },

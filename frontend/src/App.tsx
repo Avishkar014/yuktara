@@ -1,7 +1,6 @@
 import { Box, Button, CssBaseline, Typography } from "@mui/material";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
-import { DashboardPage } from "./DashboardPage";
 import { ResourceRequestsPage } from "./resource-requests/ResourceRequestsPage";
 import { EmployeeDirectoryPage } from "./employee-directory/EmployeeDirectoryPage";
 import { SkillsRepositoryPage } from "./skills-repository/SkillsRepositoryPage";
@@ -15,6 +14,10 @@ import { ProtectedRoute } from "./auth/ProtectedRoute";
 import { LoginPage } from "./auth/LoginPage";
 import { BulkUploadPage } from "./employees/BulkUploadPage";
 import { EmployeeProfilePage } from "./employees/EmployeeProfilePage";
+import { PermissionGuard } from "./auth/PermissionGuard";
+import { RoleDashboardPage } from "./pages/RoleDashboardPage";
+import { ForbiddenPage } from "./pages/ForbiddenPage";
+import { UserManagementPage } from "./admin/UserManagementPage";
 
 interface ErrorBoundaryProps { children: ReactNode }
 interface ErrorBoundaryState { hasError: boolean }
@@ -61,18 +64,110 @@ export default function App() {
                   element={
                     <AppShell>
                       <Routes>
-                        <Route path="/" element={<DashboardPage />} />
-                        <Route path="/resource-requests" element={<ResourceRequestsPage />} />
-                        <Route path="/employee-directory" element={<EmployeeDirectoryPage />} />
-                        <Route path="/skills-repository" element={<SkillsRepositoryPage />} />
-                        <Route path="/allocations" element={<AllocationsPage />} />
-                        <Route path="/projects" element={<ProjectsPage />} />
-                        <Route path="/analytics" element={<AnalyticsPage />} />
-                        <Route path="/audit-logs" element={<AuditLogsPage />} />
-                        <Route path="/employees/bulk-upload" element={<BulkUploadPage />} />
-                        <Route path="/employees/new" element={<EmployeeProfilePage />} />
-                        <Route path="/employees/:id" element={<EmployeeProfilePage />} />
-                        <Route path="/my-profile" element={<EmployeeProfilePage selfService />} />
+                        <Route path="/" element={<RoleDashboardPage />} />
+                        <Route
+                          path="/resource-requests"
+                          element={
+                            <PermissionGuard anyOf={["requests.read"]}>
+                              <ResourceRequestsPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/employee-directory"
+                          element={
+                            <PermissionGuard anyOf={["employees.read.all"]}>
+                              <EmployeeDirectoryPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/skills-repository"
+                          element={
+                            <PermissionGuard anyOf={["skills.read"]}>
+                              <SkillsRepositoryPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/allocations"
+                          element={
+                            <PermissionGuard anyOf={["allocations.read"]}>
+                              <AllocationsPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/projects"
+                          element={
+                            <PermissionGuard anyOf={["projects.read"]}>
+                              <ProjectsPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/analytics"
+                          element={
+                            <PermissionGuard anyOf={["analytics.read"]}>
+                              <AnalyticsPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/audit-logs"
+                          element={
+                            <PermissionGuard anyOf={["audit.read"]}>
+                              <AuditLogsPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/employees/bulk-upload"
+                          element={
+                            <PermissionGuard anyOf={["employees.manage"]}>
+                              <BulkUploadPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/employees/new"
+                          element={
+                            <PermissionGuard anyOf={["employees.manage"]}>
+                              <EmployeeProfilePage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/employees/:id"
+                          element={
+                            <PermissionGuard anyOf={["employees.manage"]}>
+                              <EmployeeProfilePage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/my-profile"
+                          element={
+                            <PermissionGuard
+                              anyOf={["employees.read.own"]}
+                              requireEmployeeProfile
+                            >
+                              <EmployeeProfilePage selfService />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/admin/users"
+                          element={
+                            <PermissionGuard
+                              anyOf={["users.manage"]}
+                              roles={["ADMIN"]}
+                            >
+                              <UserManagementPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route path="/forbidden" element={<ForbiddenPage />} />
                       </Routes>
                     </AppShell>
                   }

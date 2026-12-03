@@ -1,4 +1,15 @@
-import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { AllocationService } from './allocation.service';
 import { MatchingService } from './matching.service';
 import { CreateAllocationDto } from './create-allocation.dto';
@@ -18,23 +29,43 @@ export class AllocationController {
 
   @RequirePermissions('allocations.read')
   @Get('matches/:resourceRequestId')
-  async findMatches(@Param('resourceRequestId') resourceRequestId: string) {
+  async findMatches(
+    @Param('resourceRequestId') resourceRequestId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (!this.canReadAll(user)) {
+      throw new ForbiddenException(
+        'Employee matching is restricted to workforce management roles',
+      );
+    }
     return this.matchingService.findCandidates(resourceRequestId);
   }
 
   @RequirePermissions('allocations.read')
   @Get()
-  async listAllocations(@Query() query: AllocationQueryDto) {
-    return this.allocationService.listAllocations(query);
+  async listAllocations(
+    @Query() query: AllocationQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.allocationService.listAllocations(query, {
+      employeeId: user.employeeId,
+      canReadAll: this.canReadAll(user),
+    });
   }
 
   @RequirePermissions('allocations.read')
   @Get(':id')
-  async getAllocation(@Param('id') id: string) {
-    return this.allocationService.getAllocation(id);
+  async getAllocation(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.allocationService.getAllocation(id, {
+      employeeId: user.employeeId,
+      canReadAll: this.canReadAll(user),
+    });
   }
 
-  @RequirePermissions('allocations.manage')
+  @RequirePermissions('allocations.manage', 'allocations.initiate')
   @Post()
   async createAllocation(
     @Body() dto: CreateAllocationDto,
@@ -67,5 +98,13 @@ export class AllocationController {
   @Delete(':id')
   async cancelAllocation(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.allocationService.cancelAllocation(id, user.id);
+  }
+
+  private canReadAll(user: AuthenticatedUser) {
+    return (
+      user.roles.some((role) =>
+        ['PROJECT_MANAGER', 'RESOURCE_MANAGER', 'ADMIN'].includes(role),
+      ) || user.permissions.includes('allocations.manage')
+    );
   }
 }

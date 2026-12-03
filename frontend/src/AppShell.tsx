@@ -28,22 +28,94 @@ import {
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "./auth/AuthProvider";
 import { NotificationsMenu } from "./notifications/NotificationsMenu";
+import { hasRole, roleLabel, userRoles } from "./auth/roles";
 
 interface AppShellProps {
   children: ReactNode;
 }
 
-const navigationItems = [
-  { label: "Dashboard", path: "/", icon: <HomeIcon fontSize="small" />, permissions: [] as string[] },
-  { label: "Employees", path: "/employee-directory", icon: <PeopleIcon fontSize="small" />, permissions: ["employees.read.all", "employees.read.own"] },
-  { label: "My Profile", path: "/my-profile", icon: <AccountCircleIcon fontSize="small" />, permissions: ["employees.read.own"], requiresEmployeeProfile: true },
-  { label: "Bulk Upload", path: "/employees/bulk-upload", icon: <UploadFileIcon fontSize="small" />, permissions: ["employees.manage"] },
-  { label: "Skills", path: "/skills-repository", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
-  { label: "Requests", path: "/resource-requests", icon: <AssignmentIcon fontSize="small" />, permissions: ["requests.read"] },
-  { label: "Allocations", path: "/allocations", icon: <WorkIcon fontSize="small" />, permissions: ["allocations.read"] },
-  { label: "Projects", path: "/projects", icon: <WorkIcon fontSize="small" />, permissions: ["projects.read"] },
-  { label: "Analytics", path: "/analytics", icon: <InsightsIcon fontSize="small" />, permissions: ["analytics.read"] },
-  { label: "Audit Logs", path: "/audit-logs", icon: <HistoryIcon fontSize="small" />, permissions: ["audit.read"] },
+interface NavigationItem {
+  label: string;
+  path: string;
+  icon: ReactNode;
+  permissions: string[];
+  requiresEmployeeProfile?: boolean;
+}
+
+interface NavigationGroup {
+  label: string;
+  roles?: string[];
+  items: NavigationItem[];
+}
+
+const navigationGroups: NavigationGroup[] = [
+  {
+    label: "Workspace",
+    items: [
+      { label: "Dashboard", path: "/", icon: <HomeIcon fontSize="small" />, permissions: [] },
+    ],
+  },
+  {
+    label: "Employee",
+    roles: ["EMPLOYEE"],
+    items: [
+      { label: "My Profile", path: "/my-profile", icon: <AccountCircleIcon fontSize="small" />, permissions: ["employees.read.own"], requiresEmployeeProfile: true },
+      { label: "My Skills and Certifications", path: "/my-profile?view=skills", icon: <LayersIcon fontSize="small" />, permissions: ["employees.update.own"], requiresEmployeeProfile: true },
+      { label: "My Allocations", path: "/allocations", icon: <WorkIcon fontSize="small" />, permissions: ["allocations.read"] },
+      { label: "My Availability", path: "/my-profile?view=availability", icon: <PersonIcon fontSize="small" />, permissions: ["employees.update.own"], requiresEmployeeProfile: true },
+      { label: "Learning Recommendations", path: "/skills-repository", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
+    ],
+  },
+  {
+    label: "Project Manager",
+    roles: ["PROJECT_MANAGER"],
+    items: [
+      { label: "Projects", path: "/projects", icon: <WorkIcon fontSize="small" />, permissions: ["projects.read"] },
+      { label: "Resource Requests", path: "/resource-requests", icon: <AssignmentIcon fontSize="small" />, permissions: ["requests.read"] },
+      { label: "Employee Matching", path: "/allocations?view=matches", icon: <PeopleIcon fontSize="small" />, permissions: ["allocations.read"] },
+      { label: "Allocation Initiation", path: "/allocations?view=initiate", icon: <WorkIcon fontSize="small" />, permissions: ["allocations.initiate"] },
+    ],
+  },
+  {
+    label: "Resource Manager",
+    roles: ["RESOURCE_MANAGER"],
+    items: [
+      { label: "Resource Requests", path: "/resource-requests", icon: <AssignmentIcon fontSize="small" />, permissions: ["requests.read"] },
+      { label: "Approvals", path: "/resource-requests?status=SUBMITTED", icon: <AssignmentIcon fontSize="small" />, permissions: ["requests.approve", "requests.manage"] },
+      { label: "Employee Matching", path: "/allocations?view=matches", icon: <PeopleIcon fontSize="small" />, permissions: ["allocations.read"] },
+      { label: "Allocation Management", path: "/allocations", icon: <WorkIcon fontSize="small" />, permissions: ["allocations.manage"] },
+      { label: "Bench and Utilization", path: "/analytics", icon: <InsightsIcon fontSize="small" />, permissions: ["analytics.read"] },
+      { label: "Conflict Management", path: "/allocations?view=conflicts", icon: <InsightsIcon fontSize="small" />, permissions: ["allocations.read"] },
+    ],
+  },
+  {
+    label: "Learning & Development",
+    roles: ["LEARNING_AND_DEVELOPMENT"],
+    items: [
+      { label: "Skill Gap Analysis", path: "/employee-directory?view=skill-gap", icon: <InsightsIcon fontSize="small" />, permissions: ["employees.read.all"] },
+      { label: "Learning Recommendations", path: "/skills-repository", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
+      { label: "Training Plans", path: "/skills-repository?view=training-plans", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
+      { label: "Certification Reviews", path: "/employee-directory?view=certifications", icon: <PeopleIcon fontSize="small" />, permissions: ["employees.read.all"] },
+    ],
+  },
+  {
+    label: "Administration",
+    roles: ["ADMIN"],
+    items: [
+      { label: "User Management", path: "/admin/users", icon: <PeopleIcon fontSize="small" />, permissions: ["users.manage"] },
+      { label: "Role and Permission Management", path: "/admin/users?view=roles", icon: <PeopleIcon fontSize="small" />, permissions: ["users.manage"] },
+      { label: "Skill Catalogue Management", path: "/skills-repository?manage=true", icon: <LayersIcon fontSize="small" />, permissions: ["skills.manage"] },
+      { label: "Organization Configuration", path: "/admin/users?view=organization", icon: <PeopleIcon fontSize="small" />, permissions: ["users.manage"] },
+      { label: "Audit Management", path: "/audit-logs", icon: <HistoryIcon fontSize="small" />, permissions: ["audit.read"] },
+    ],
+  },
+  {
+    label: "General Administration",
+    items: [
+      { label: "Employee Directory", path: "/employee-directory", icon: <PeopleIcon fontSize="small" />, permissions: ["employees.read.all"] },
+      { label: "Bulk Upload", path: "/employees/bulk-upload", icon: <UploadFileIcon fontSize="small" />, permissions: ["employees.manage"] },
+    ],
+  },
 ];
 
 const DRAWER_WIDTH = 240;
@@ -53,6 +125,7 @@ export const AppShell = ({
 }: AppShellProps) => {
   const location = useLocation();
   const { user, logout, hasPermission } = useAuth();
+  const assignedRoles = userRoles(user?.roles);
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
@@ -99,7 +172,7 @@ export const AppShell = ({
                 {user?.displayName}
               </Typography>
               <Typography variant="caption" sx={{ color: "rgba(255,255,255,0.78)" }}>
-                {user?.roles.join(", ") || "Authenticated user"}
+                {assignedRoles.map(roleLabel).join(", ") || "Authenticated user"}
               </Typography>
             </Box>
             <Avatar
@@ -151,54 +224,78 @@ export const AppShell = ({
           }}
         >
           <Box sx={{ overflowY: "auto", py: 2 }}>
-            <Box sx={{ px: 2, pb: 2, pt: 1 }}>
-              <Typography variant="caption" sx={{ color: "#64748b", fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase" }}>
-                Operations
-              </Typography>
-            </Box>
-            <List>
-              {navigationItems.filter((item) =>
-                hasPermission(item.permissions) &&
-                (!item.requiresEmployeeProfile || Boolean(user?.employeeId)),
-              ).map((item) => {
-                const isActive =
-                  item.path === "/"
-                    ? location.pathname === "/"
-                    : location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
+            {navigationGroups.map((group) => {
+              const items = group.items.filter(
+                (item) =>
+                  (!group.roles || hasRole(assignedRoles, group.roles)) &&
+                  hasPermission(item.permissions) &&
+                  (!item.requiresEmployeeProfile ||
+                    Boolean(user?.employeeId)),
+              );
+              if (!items.length) return null;
 
-                return (
-                  <NavLink
-                    key={item.path}
-                    to={item.path}
-                    style={{
-                      textDecoration: "none",
-                      color: "inherit",
+              return (
+                <Box key={group.label} sx={{ mb: 1.5 }}>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: "block",
+                      px: 2,
+                      pb: 0.75,
+                      color: "#64748b",
+                      fontWeight: 800,
+                      letterSpacing: "0.1em",
+                      textTransform: "uppercase",
                     }}
                   >
-                    <ListItemButton
-                      selected={isActive}
-                      sx={{
-                        mx: 1,
-                        mb: 0.5,
-                        borderRadius: 2,
-                        color: "#334155",
-                        "&:hover": { bgcolor: "#eef2ff" },
-                        "&.Mui-selected": {
-                          background: "linear-gradient(90deg, rgba(79,70,229,0.16), rgba(8,145,178,0.12))",
-                          color: "#312e81",
-                          fontWeight: 900,
-                          borderLeft: "3px solid #4f46e5",
-                          "& .MuiSvgIcon-root": { color: "#4f46e5" },
-                        },
-                      }}
-                    >
-                      {item.icon}
-                      <ListItemText sx={{ ml: 1 }} primary={item.label} />
-                    </ListItemButton>
-                  </NavLink>
-                );
-              })}
-            </List>
+                    {group.label}
+                  </Typography>
+                  <List>
+                    {items.map((item) => {
+                      const itemPath = item.path.split("?")[0];
+                      const isActive =
+                        itemPath === "/"
+                          ? location.pathname === "/"
+                          : location.pathname === itemPath ||
+                            location.pathname.startsWith(`${itemPath}/`);
+
+                      return (
+                        <NavLink
+                          key={`${group.label}-${item.path}`}
+                          to={item.path}
+                          style={{
+                            textDecoration: "none",
+                            color: "inherit",
+                          }}
+                        >
+                          <ListItemButton
+                            selected={isActive}
+                            sx={{
+                              mx: 1,
+                              mb: 0.5,
+                              borderRadius: 2,
+                              color: "#334155",
+                              "&:hover": { bgcolor: "#eef2ff" },
+                              "&.Mui-selected": {
+                                background:
+                                  "linear-gradient(90deg, rgba(79,70,229,0.16), rgba(8,145,178,0.12))",
+                                color: "#312e81",
+                                fontWeight: 900,
+                                borderLeft: "3px solid #4f46e5",
+                                "& .MuiSvgIcon-root": { color: "#4f46e5" },
+                              },
+                            }}
+                          >
+                            {item.icon}
+                            <ListItemText sx={{ ml: 1 }} primary={item.label} />
+                          </ListItemButton>
+                        </NavLink>
+                      );
+                    })}
+                  </List>
+                </Box>
+              );
+            })}
           </Box>
         </Drawer>
 

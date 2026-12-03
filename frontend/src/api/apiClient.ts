@@ -126,6 +126,38 @@ export interface SkillCatalogEntry {
   employeeCount: number;
 }
 
+export interface ManagedUserRole {
+  id: string;
+  name: string;
+  description?: string | null;
+  assignedAt?: string;
+}
+
+export interface ManagedUser {
+  id: string;
+  email: string;
+  displayName: string;
+  status: "ACTIVE" | "INACTIVE" | "LOCKED";
+  employeeId?: string | null;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  roles: ManagedUserRole[];
+}
+
+export interface UserRoleDefinition {
+  id: string;
+  name: string;
+  description?: string | null;
+  permissions: string[];
+}
+
+export interface PermissionDefinition {
+  id: string;
+  key: string;
+  description?: string | null;
+}
+
 export interface EmployeeFormData {
   employeeNumber: string;
   firstName: string;
@@ -387,20 +419,21 @@ export interface ResourceRequest {
 export interface ResourceRequestFormData {
   title: string;
   description?: string;
-  projectId?: string;
+  projectId: string;
   headcount: number;
-  allocationPercentage?: number;
-  dateRangeStart?: string;
+  allocationPercentage: number;
+  dateRangeStart: string;
   dateRangeEnd?: string;
-  workMode?: WorkMode;
-  shift?: Shift;
+  workMode: WorkMode;
+  shift: Shift;
   location?: string;
-  priority?: number;
+  priority: number;
   billingStatus?: string;
   businessJustification?: string;
   expectedFulfillmentDate?: string;
   mandatoryCertificationName?: string;
-  status?: RequestStatus;
+  experienceRange?: string;
+  status: RequestStatus;
   mandatorySkills?: {
     skillId: string;
     minimumProficiency: number;
@@ -742,14 +775,33 @@ export const resourceRequestApi = {
       }
     ),
 
+  addRequestSkill: (
+    requestId: string,
+    skillId: string,
+    mandatory: boolean,
+    minimumProficiency: number
+  ) =>
+    apiClient.post(
+      `/resource-requests/${requestId}/skills`,
+      {
+        skillId,
+        mandatory,
+        minimumProficiency,
+      }
+    ),
+
   updateRequestSkill: (
     requestId: string,
     skillId: string,
-    minimumProficiency: number
+    minimumProficiency: number,
+    mandatory?: boolean
   ) =>
     apiClient.put(
       `/resource-requests/${requestId}/skills/${skillId}`,
-      { minimumProficiency }
+      {
+        minimumProficiency,
+        ...(mandatory !== undefined && { mandatory }),
+      }
     ),
 
   removeRequestSkill: (
@@ -771,6 +823,105 @@ export const resourceRequestApi = {
     apiClient.patch(
       `/resource-requests/${requestId}/status`,
       payload
+    ),
+};
+
+export interface ProjectReference {
+  id: string;
+  name: string;
+  code: string;
+  customer: string;
+  description?: string;
+  status: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  resourceRequestCount?: number;
+}
+
+export type ProjectStatus =
+  | "ACTIVE"
+  | "PLANNING"
+  | "ON_HOLD"
+  | "COMPLETED"
+  | "CANCELLED";
+
+export interface ProjectFormData {
+  name: string;
+  code?: string | null;
+  customer?: string | null;
+  description?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  status?: ProjectStatus;
+}
+
+export const projectApi = {
+  list: (status?: string) =>
+    apiClient.get<{ data: ProjectReference[]; total: number }>("/projects", {
+      params: status ? { status } : undefined,
+    }),
+
+  get: (id: string) =>
+    apiClient.get<ProjectReference>(`/projects/${encodeURIComponent(id)}`),
+
+  create: (data: ProjectFormData) =>
+    apiClient.post<ProjectReference>("/projects", data),
+
+  update: (id: string, data: Partial<ProjectFormData>) =>
+    apiClient.put<ProjectReference>(
+      `/projects/${encodeURIComponent(id)}`,
+      data,
+    ),
+};
+
+export const skillApi = {
+  list: (category?: string) =>
+    apiClient.get<{ data: SkillCatalogEntry[]; total: number }>("/skills", {
+      params: category ? { category } : undefined,
+    }),
+  create: (data: {
+    name: string;
+    description?: string;
+    category?: string;
+    levelScale?: string;
+  }) => apiClient.post<SkillCatalogEntry>("/skills", data),
+  update: (
+    id: string,
+    data: Partial<{
+      name: string;
+      description: string;
+      category: string;
+      levelScale: string;
+    }>,
+  ) => apiClient.put<SkillCatalogEntry>(`/skills/${encodeURIComponent(id)}`, data),
+};
+
+export const userApi = {
+  list: () =>
+    apiClient.get<{ data: ManagedUser[]; total: number }>("/users"),
+  listRoles: () =>
+    apiClient.get<{
+      roles: UserRoleDefinition[];
+      permissions: PermissionDefinition[];
+    }>("/users/roles"),
+  assignRoles: (userId: string, roleIds: string[]) =>
+    apiClient.put<ManagedUser>(`/users/${encodeURIComponent(userId)}/roles`, {
+      roleIds,
+    }),
+  updateRolePermissions: (roleId: string, permissionIds: string[]) =>
+    apiClient.put<{
+      roles: UserRoleDefinition[];
+      permissions: PermissionDefinition[];
+    }>(`/users/roles/${encodeURIComponent(roleId)}/permissions`, {
+      permissionIds,
+    }),
+  activate: (userId: string) =>
+    apiClient.post<ManagedUser>(
+      `/users/${encodeURIComponent(userId)}/activate`,
+    ),
+  deactivate: (userId: string) =>
+    apiClient.post<ManagedUser>(
+      `/users/${encodeURIComponent(userId)}/deactivate`,
     ),
 };
 

@@ -200,7 +200,10 @@ export class ResourceRequestService {
     return classToPlain(result.resourceRequest) as any;
   }
 
-  async getResourceRequest(id: string) {
+  async getResourceRequest(
+    id: string,
+    viewer?: { requesterId: string; canReadAll: boolean },
+  ) {
     const resourceRequest = await this.prisma.resourceRequest.findUnique({
       where: { id },
       include: {
@@ -216,6 +219,15 @@ export class ResourceRequestService {
     if (!resourceRequest) {
       throw new NotFoundException('Resource request not found');
     }
+    if (
+      viewer &&
+      !viewer.canReadAll &&
+      resourceRequest.requesterId !== viewer.requesterId
+    ) {
+      throw new ForbiddenException(
+        'You do not have permission to view this resource request',
+      );
+    }
 
     return classToPlain(resourceRequest) as any;
   }
@@ -225,8 +237,13 @@ export class ResourceRequestService {
     limit: number = 10,
     projectId?: string,
     status?: string,
+    viewer?: { requesterId: string; canReadAll: boolean },
   ) {
     const where: any = {};
+
+    if (viewer && !viewer.canReadAll) {
+      where.requesterId = viewer.requesterId;
+    }
 
     if (projectId) {
       where.projectId = projectId;
@@ -479,14 +496,26 @@ export class ResourceRequestService {
     }
   }
 
-  async getApprovalHistory(id: string) {
+  async getApprovalHistory(
+    id: string,
+    viewer?: { requesterId: string; canReadAll: boolean },
+  ) {
     const existing = await this.prisma.resourceRequest.findUnique({
       where: { id },
-      select: { id: true },
+      select: { id: true, requesterId: true },
     });
 
     if (!existing) {
       throw new NotFoundException('Resource request not found');
+    }
+    if (
+      viewer &&
+      !viewer.canReadAll &&
+      existing.requesterId !== viewer.requesterId
+    ) {
+      throw new ForbiddenException(
+        'You do not have permission to view this approval history',
+      );
     }
 
     const history = await this.prisma.approvalHistory.findMany({

@@ -107,6 +107,17 @@ describe('AuthService', () => {
     ).rejects.toThrow(new UnauthorizedException('Invalid email or password'));
   });
 
+  it('rejects login for an inactive account', async () => {
+    prisma.user.findUnique.mockResolvedValue({ ...user, status: 'INACTIVE' });
+
+    await expect(
+      service.login({
+        email: 'admin@example.com',
+        password: 'correct-password',
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password'));
+  });
+
   it('rotates a valid refresh session and revokes the old token', async () => {
     prisma.refreshSession.findUnique.mockResolvedValue({
       id: 'session-1',
@@ -129,5 +140,64 @@ describe('AuthService', () => {
     });
     expect(result.accessToken).toBe('access-token');
     expect(result.refreshToken).toEqual(expect.any(String));
+  });
+
+  it('rejects refresh for an inactive account', async () => {
+    prisma.refreshSession.findUnique.mockResolvedValue({
+      id: 'session-1',
+      tokenHash: 'hashed-token',
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 60000),
+      revokedAt: null,
+      user: { ...user, status: 'INACTIVE' },
+    });
+
+    await expect(service.refresh('opaque-refresh-token')).rejects.toThrow(
+      new UnauthorizedException('Refresh session is invalid or expired'),
+    );
+  });
+
+  it('reloads current role permissions for every authenticated request', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...user,
+      userRoles: [
+        {
+          role: {
+            name: 'EMPLOYEE',
+            rolePermissions: [
+              { permission: { key: 'employees.read.own' } },
+              { permission: { key: 'allocations.read' } },
+            ],
+          },
+        },
+        {
+          role: {
+            name: 'LEARNING_AND_DEVELOPMENT',
+            rolePermissions: [
+              { permission: { key: 'skills.manage' } },
+              { permission: { key: 'allocations.read' } },
+            ],
+          },
+        },
+      ],
+    });
+
+    const principal = await service.getPrincipal(user.id);
+
+    expect(prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: user.id },
+        include: expect.any(Object),
+      }),
+    );
+    expect(principal.roles).toEqual([
+      'EMPLOYEE',
+      'LEARNING_AND_DEVELOPMENT',
+    ]);
+    expect(principal.permissions).toEqual([
+      'employees.read.own',
+      'allocations.read',
+      'skills.manage',
+    ]);
   });
 });

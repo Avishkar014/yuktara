@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import {
   createContext,
   type ReactNode,
@@ -21,7 +22,7 @@ type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   hasPermission: (permissions: string[]) => boolean;
 }
@@ -67,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const session = await loginSession(email, password);
     setUser(session.user);
     setStatus("authenticated");
+    return session.user;
   }, []);
 
   const logout = useCallback(async () => {

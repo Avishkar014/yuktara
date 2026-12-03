@@ -10,6 +10,7 @@ import { ProjectsModule } from './projects/projects.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AuditModule } from './audit/audit.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { AuditModule } from './audit/audit.module';
     AnalyticsModule,
     NotificationsModule,
     AuditModule,
+    UsersModule,
   ],
   controllers: [HealthController],
 })

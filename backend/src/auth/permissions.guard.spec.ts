@@ -52,4 +52,12 @@ describe('PermissionsGuard', () => {
       guard.canActivate(context([], { permissions: ['allocations.read'] })),
     ).toThrow(ForbiddenException);
   });
+
+  it('rejects an unauthenticated request when permissions are required', () => {
+    (reflector.getAllAndOverride as jest.Mock).mockReturnValue(['users.manage']);
+
+    expect(() => guard.canActivate(context([], undefined))).toThrow(
+      ForbiddenException,
+    );
+  });
 });
