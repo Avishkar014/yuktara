@@ -9,8 +9,6 @@ import {
   Body,
   Param,
   Query,
-  DefaultValuePipe,
-  ParseIntPipe,
 } from '@nestjs/common';
 
 import { ResourceRequestService } from './resource-request.service';
@@ -23,7 +21,28 @@ import { UpdateRequestStatusDto } from './update-request-status.dto';
 import { RequirePermissions } from '../auth/require-permissions.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { AuthenticatedUser } from '../auth/auth.types';
+import { ResourceRequestListQueryDto } from './resource-request-list-query.dto';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { ApiErrorResponses, ApiUuidParam } from '../swagger/api-docs.helpers';
+import { BEARER_AUTH_SCHEME } from '../swagger/openapi.config';
+import {
+  ApprovalHistoryResponseDto,
+  ResourceRequestDetailResponseDto,
+  ResourceRequestListResponseDto,
+  ResourceRequestResponseDto,
+  ResourceRequestSkillRequirementDto,
+  ResourceRequestSkillRemovalResponseDto,
+  ResourceRequestStatusResponseDto,
+} from './resource-request-response.dto';
 
+@ApiTags('Resource Requests')
+@ApiBearerAuth(BEARER_AUTH_SCHEME)
 @Controller('resource-requests')
 export class ResourceRequestController {
   constructor(
@@ -32,6 +51,14 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.manage')
   @Post()
+  @ApiOperation({ summary: 'Create a resource request (requires requests.manage)' })
+  @ApiBody({ type: CreateResourceRequestDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The created resource request.',
+    type: ResourceRequestResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404])
   async createResourceRequest(
     @Body() body: CreateResourceRequestDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -41,18 +68,22 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.read')
   @Get()
+  @ApiOperation({ summary: 'List resource requests (paginated, filtered)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated resource requests.',
+    type: ResourceRequestListResponseDto,
+  })
+  @ApiErrorResponses()
   async listResourceRequests(
-    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
+    @Query() query: ResourceRequestListQueryDto,
     @CurrentUser() user: AuthenticatedUser,
-    @Query('projectId') projectId?: string,
-    @Query('status') status?: string,
   ) {
     return this.resourceRequestService.listResourceRequests(
-      page,
-      limit,
-      projectId,
-      status,
+      query.page,
+      query.limit,
+      query.projectId,
+      query.status,
       {
         requesterId: user.id,
         canReadAll: this.canReadAll(user),
@@ -62,6 +93,14 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.read')
   @Get(':id')
+  @ApiOperation({ summary: 'Get a resource request by id' })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The resource request with skills.',
+    type: ResourceRequestDetailResponseDto,
+  })
+  @ApiErrorResponses()
   async getResourceRequest(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -74,6 +113,14 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.read')
   @Get(':id/approvals')
+  @ApiOperation({ summary: 'Get approval history for a resource request' })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'Approval history entries.',
+    type: [ApprovalHistoryResponseDto],
+  })
+  @ApiErrorResponses()
   async getApprovalHistory(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -86,6 +133,15 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.manage')
   @Put(':id')
+  @ApiOperation({ summary: 'Update a resource request (requires requests.manage)' })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiBody({ type: UpdateResourceRequestDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated resource request.',
+    type: ResourceRequestResponseDto,
+  })
+  @ApiErrorResponses()
   async updateResourceRequest(
     @Param('id') id: string,
     @Body() body: UpdateResourceRequestDto,
@@ -96,6 +152,15 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.manage')
   @Post(':id/skills')
+  @ApiOperation({ summary: 'Add a skill requirement to a request (requires requests.manage)' })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiBody({ type: AddMandatorySkillDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The added skill requirement.',
+    type: ResourceRequestSkillRequirementDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404, 409])
   async addMandatorySkill(
     @Param('id') id: string,
     @Body() body: AddMandatorySkillDto,
@@ -106,6 +171,16 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.manage')
   @Put(':id/skills/:skillId')
+  @ApiOperation({ summary: 'Update a skill requirement (requires requests.manage)' })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiUuidParam('skillId', 'Skill UUID')
+  @ApiBody({ type: UpdateRequestSkillDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated skill requirement.',
+    type: ResourceRequestSkillRequirementDto,
+  })
+  @ApiErrorResponses()
   async updateRequestSkill(
     @Param('id') id: string,
     @Param('skillId') skillId: string,
@@ -122,6 +197,15 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.manage')
   @Delete(':id/skills/:skillId')
+  @ApiOperation({ summary: 'Remove a skill requirement (requires requests.manage)' })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiUuidParam('skillId', 'Skill UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'Removal result.',
+    type: ResourceRequestSkillRemovalResponseDto,
+  })
+  @ApiErrorResponses()
   async removeRequestSkill(
     @Param('id') id: string,
     @Param('skillId') skillId: string,
@@ -132,6 +216,17 @@ export class ResourceRequestController {
 
   @RequirePermissions('requests.approve', 'requests.manage')
   @Patch(':id/status')
+  @ApiOperation({
+    summary: 'Approve or reject a resource request (requires requests.approve or requests.manage)',
+  })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiBody({ type: UpdateRequestStatusDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The request with its new status.',
+    type: ResourceRequestStatusResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404, 409])
   async updateStatus(
     @Param('id') id: string,
     @Body() dto: UpdateRequestStatusDto,

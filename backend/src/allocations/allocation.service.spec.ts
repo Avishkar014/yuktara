@@ -39,6 +39,10 @@ describe('AllocationService - Date Filtering', () => {
 
     service = new AllocationService(
       prisma as unknown as PrismaService,
+      {
+        lockRequest: jest.fn(),
+        reconcile: jest.fn(),
+      } as any,
     );
   });
 

@@ -12,6 +12,14 @@ jest.mock('../prisma/prisma.service', () => ({
   PrismaService: class PrismaService {},
 }));
 
+jest.mock('bcryptjs', () => {
+  const actual = jest.requireActual('bcryptjs');
+  return {
+    ...actual,
+    compare: jest.fn(actual.compare),
+  };
+});
+
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -105,6 +113,43 @@ describe('AuthService', () => {
         password: 'wrong-password',
       }),
     ).rejects.toThrow(new UnauthorizedException('Invalid email or password'));
+  });
+
+  it('returns the same error for unknown and existing accounts', async () => {
+    prisma.user.findUnique.mockResolvedValue(undefined);
+
+    await expect(
+      service.login({
+        email: 'unknown@example.com',
+        password: 'wrong-password',
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password'));
+
+    prisma.user.findUnique.mockResolvedValue(user);
+
+    await expect(
+      service.login({
+        email: 'admin@example.com',
+        password: 'wrong-password',
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password'));
+  });
+
+  it('performs a dummy password comparison for an unknown account', async () => {
+    prisma.user.findUnique.mockResolvedValue(undefined);
+
+    await expect(
+      service.login({
+        email: 'unknown@example.com',
+        password: 'wrong-password',
+      }),
+    ).rejects.toThrow(new UnauthorizedException('Invalid email or password'));
+
+    expect(bcrypt.compare).toHaveBeenCalledTimes(1);
+    expect((bcrypt.compare as jest.Mock).mock.calls[0][0]).toBe(
+      'wrong-password',
+    );
+    expect((bcrypt.compare as jest.Mock).mock.calls[0][1]).not.toBe(passwordHash);
   });
 
   it('rejects login for an inactive account', async () => {

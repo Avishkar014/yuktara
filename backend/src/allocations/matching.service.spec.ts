@@ -1,6 +1,7 @@
 import type { PrismaService } from '../prisma/prisma.service';
 jest.mock('@nestjs/common', () => ({
   Injectable: () => (target: any) => target,
+  BadRequestException: class BadRequestException extends Error {},
   NotFoundException: class NotFoundException extends Error {},
 }));
 jest.mock('../prisma/prisma.service', () => ({
@@ -11,6 +12,7 @@ import { MatchingService } from './matching.service';
 describe('MatchingService', () => {
   const request = {
     id: 'request-1',
+    status: 'APPROVED',
     allocationPercentage: 40,
     dateRangeStart: new Date('2027-01-01'),
     dateRangeEnd: new Date('2027-01-31'),
@@ -104,5 +106,23 @@ describe('MatchingService', () => {
     const result = await service.findCandidates('request-1');
 
     expect(result.candidates[0]).toMatchObject({ eligible: false, capacityAvailable: 30 });
+  });
+
+  it('rejects matching for requests that have not been approved', async () => {
+    const prisma = {
+      resourceRequest: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...request,
+          status: 'SUBMITTED',
+        }),
+      },
+      employee: { findMany: jest.fn() },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+
+    await expect(service.findCandidates('request-1')).rejects.toThrow(
+      'Employee matching is only available for approved resource requests',
+    );
+    expect(prisma.employee.findMany).not.toHaveBeenCalled();
   });
 });

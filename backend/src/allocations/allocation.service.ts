@@ -13,14 +13,29 @@ import { StatusUpdateDto } from './status-update.dto';
 import { AllocationQueryDto } from './allocation-query.dto';
 import { buildAuditRecord } from '../audit/audit-record';
 import { NotificationType } from '@prisma/client';
+import { ResourceRequestFulfillmentService } from '../resource-request/resource-request-fulfillment.service';
 
 @Injectable()
 export class AllocationService {
-  constructor(private readonly prismaService: PrismaService) {}
+  constructor(
+    private readonly prismaService: PrismaService,
+    private readonly fulfillmentService: ResourceRequestFulfillmentService,
+  ) {}
 
   private get prisma() {
     return this.prismaService;
   }
+
+  private static readonly allowedStatusTransitions: Record<
+    string,
+    string[]
+  > = {
+    PENDING: ['CONFIRMED', 'CANCELLED'],
+    CONFIRMED: ['RELEASED', 'COMPLETED', 'CANCELLED'],
+    RELEASED: [],
+    CANCELLED: [],
+    COMPLETED: [],
+  };
 
   private validateDates(start: Date, end?: Date | null) {
     if (Number.isNaN(start.getTime()) || (end && Number.isNaN(end.getTime()))) {
@@ -195,9 +210,7 @@ export class AllocationService {
   async createAllocation(dto: CreateAllocationDto, actorId: string) {
     const employeeId = dto.employeeId;
     const startDate = new Date(dto.startDate);
-    const endDate = dto.endDate
-      ? new Date(dto.endDate)
-      : null;
+    const endDate = new Date(dto.endDate);
     const percentage = dto.allocationPercentage ?? 100;
 
     this.validateDates(startDate, endDate);
@@ -237,32 +250,47 @@ export class AllocationService {
         throw new NotFoundException('Project not found');
       }
 
-      if (dto.resourceRequestId) {
-        const request = await tx.resourceRequest.findUnique({
-          where: { id: dto.resourceRequestId },
-        });
+      await this.fulfillmentService.lockRequest(tx, dto.resourceRequestId);
 
-        if (!request) {
-          throw new NotFoundException('Resource request not found');
-        }
-        if (request.projectId !== dto.projectId) {
-          throw new BadRequestException(
-            'Allocation project must match the resource request project',
-          );
-        }
-        if (request.status !== 'APPROVED') {
-          throw new BadRequestException(
-            'Only approved resource requests can be allocated',
-          );
-        }
-        if (
-          startDate < request.dateRangeStart ||
-          (endDate && endDate > request.dateRangeEnd)
-        ) {
-          throw new BadRequestException(
-            'Allocation dates must be within the resource request period',
-          );
-        }
+      const request = await tx.resourceRequest.findUnique({
+        where: { id: dto.resourceRequestId },
+      });
+
+      if (!request) {
+        throw new NotFoundException('Resource request not found');
+      }
+      if (request.projectId !== dto.projectId) {
+        throw new BadRequestException(
+          'Allocation project must match the resource request project',
+        );
+      }
+      if (request.status !== 'APPROVED') {
+        throw new BadRequestException(
+          'Only approved resource requests can be allocated',
+        );
+      }
+      if (
+        startDate < request.dateRangeStart ||
+        endDate > request.dateRangeEnd
+      ) {
+        throw new BadRequestException(
+          'Allocation dates must be within the resource request period',
+        );
+      }
+
+      const duplicateAllocation = await tx.allocation.findFirst({
+        where: {
+          employeeId,
+          resourceRequestId: dto.resourceRequestId,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+        },
+        select: { id: true, status: true },
+      });
+
+      if (duplicateAllocation) {
+        throw new ConflictException(
+          'Employee already has an active allocation for this resource request',
+        );
       }
 
       await this.checkCapacity(
@@ -281,7 +309,7 @@ export class AllocationService {
           startDate,
           endDate,
           notes: dto.notes ?? null,
-          status: 'CONFIRMED',
+          status: 'PENDING',
         },
       });
 
@@ -303,7 +331,7 @@ export class AllocationService {
         newEndDate: allocation.endDate,
         previousStatus: null,
         newStatus: allocation.status,
-        reason: dto.notes ?? null,
+        reason: dto.notes ?? 'Allocation submitted for confirmation',
       });
       return { allocation, historyId: history.id };
     });
@@ -312,8 +340,8 @@ export class AllocationService {
       employeeId,
       result.historyId,
       NotificationType.ALLOCATION_CREATED,
-      'New allocation',
-      'A new allocation has been added to your profile.',
+      'Allocation submitted',
+      'A new allocation is pending Resource Manager confirmation.',
     );
     return result.allocation;
   }
@@ -528,16 +556,14 @@ export class AllocationService {
       this.validateDates(startDate, endDate);
       this.validatePercentage(percentage);
 
-      if (existing.status === 'CONFIRMED') {
-        await this.checkCapacity(
-          tx,
-          existing.employeeId,
-          startDate,
-          endDate,
-          percentage,
-          id,
-        );
-      }
+      await this.checkCapacity(
+        tx,
+        existing.employeeId,
+        startDate,
+        endDate,
+        percentage,
+        id,
+      );
 
       const updated = await tx.allocation.update({
         where: { id },
@@ -624,6 +650,14 @@ export class AllocationService {
         throw new BadRequestException('Invalid allocation status');
       }
 
+      const allowedTargets =
+        AllocationService.allowedStatusTransitions[existing.status] ?? [];
+      if (!allowedTargets.includes(targetStatus)) {
+        throw new BadRequestException(
+          `Invalid allocation status transition from ${existing.status} to ${targetStatus}`,
+        );
+      }
+
       if (targetStatus === 'CONFIRMED') {
         await this.checkCapacity(
           tx,
@@ -660,6 +694,32 @@ export class AllocationService {
         newStatus: updated.status,
         reason: dto.reason ?? null,
       });
+
+      if (existing.resourceRequestId) {
+        if (targetStatus === 'CONFIRMED') {
+          await this.fulfillmentService.reconcile(
+            tx,
+            existing.resourceRequestId,
+            actorId,
+            { reason: dto.reason ?? null },
+          );
+        } else if (
+          targetStatus === 'RELEASED' ||
+          targetStatus === 'CANCELLED'
+        ) {
+          await this.fulfillmentService.reconcile(
+            tx,
+            existing.resourceRequestId,
+            actorId,
+            {
+              reverseWhenBelow: true,
+              reason:
+                dto.reason ??
+                `Allocation ${targetStatus.toLowerCase()}; request fulfillment reconciled.`,
+            },
+          );
+        }
+      }
       return { allocation: updated, historyId: history.id };
     });
     await this.notifyEmployee(
@@ -728,6 +788,21 @@ export class AllocationService {
         newStatus: updated.status,
         reason: 'Allocation cancelled',
       });
+
+      if (
+        existing.resourceRequestId &&
+        existing.status === 'CONFIRMED'
+      ) {
+        await this.fulfillmentService.reconcile(
+          tx,
+          existing.resourceRequestId,
+          actorId,
+          {
+            reverseWhenBelow: true,
+            reason: 'Allocation cancelled; request fulfillment reconciled.',
+          },
+        );
+      }
       return { allocation: updated, historyId: history.id };
     });
     await this.notifyEmployee(

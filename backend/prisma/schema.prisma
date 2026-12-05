@@ -88,6 +88,7 @@ model User {
   approvalHistories   ApprovalHistory[]
   notifications       Notification[]
   allocationHistories AllocationHistory[] @relation("AllocationHistoryActor")
+  resourceRequestShortlists ResourceRequestShortlist[] @relation("ShortlistedBy")
 
   @@index([status])
 }
@@ -170,6 +171,7 @@ model ResourceRequest {
   approvalHistories     ApprovalHistory[]
   allocationHistories   AllocationHistory[]
   notifications         Notification[]
+  shortlists            ResourceRequestShortlist[]
 
   @@index([projectId])
   @@index([status])
@@ -258,6 +260,25 @@ model Employee {
   certifications      Certification[]     @relation("EmployeeCertifications")
   allocationHistories AllocationHistory[]
   user                User?
+  resourceRequestShortlists ResourceRequestShortlist[]
+}
+
+model ResourceRequestShortlist {
+  id                String   @id @default(uuid())
+  resourceRequestId String
+  employeeId        String
+  shortlistedById   String
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  resourceRequest ResourceRequest @relation(fields: [resourceRequestId], references: [id], onDelete: Cascade)
+  employee        Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shortlistedBy   User            @relation("ShortlistedBy", fields: [shortlistedById], references: [id], onDelete: Restrict)
+
+  @@unique([resourceRequestId, employeeId])
+  @@index([resourceRequestId, createdAt])
+  @@index([shortlistedById])
 }
 
 model Allocation {

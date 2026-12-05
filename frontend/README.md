@@ -1,75 +1,47 @@
-# React + TypeScript + Vite
+# Yuktara Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The frontend is a React 19, TypeScript 6, and Vite 8 single-page
+application.
 
-Currently, two official plugins are available:
+## Local Development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+cd D:\tcsxploreproject\yuktara\frontend
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+The development server proxies `/api` to `http://127.0.0.1:4000` by default.
+Set `VITE_API_PROXY_TARGET` only when the backend uses another local address.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Production Build
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```powershell
+npm run build
+```
 
+The build command runs `tsc -b` and then `vite build`. The deployable static
+assets are written to `frontend/dist`.
+
+`VITE_API_BASE_URL` is embedded when the frontend is built:
+
+- leave it unset, or set it to `/api`, when a same-origin HTTPS proxy routes
+  `/api` to the NestJS backend;
+- set it to the public HTTPS API origin for a cross-origin deployment.
+
+The Axios client sends credentials so that the HTTP-only refresh cookie is
+included. Cross-origin deployments must use HTTPS, set the backend's
+`COOKIE_SECURE=true`, and configure exact HTTPS frontend origins in the
+backend's `CORS_ORIGINS`.
+
+The repository does not contain a production web-server, Docker, or hosting
+configuration. The selected platform must serve `dist/` with SPA fallback to
+`index.html`, terminate TLS, and provide the required `/api` routing.
+
+## Verification
+
+```powershell
+npm test
+npm run lint
+npm run build
 ```

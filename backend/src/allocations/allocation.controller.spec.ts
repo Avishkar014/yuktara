@@ -19,7 +19,6 @@ jest.mock('./allocation.service', () => ({
   AllocationService: class AllocationService {},
 }));
 
-import { WorkMode, Shift } from '@prisma/client';
 import { AllocationController } from './allocation.controller';
 import { AllocationService } from './allocation.service';
 
@@ -51,10 +50,10 @@ describe('AllocationController', () => {
     const dto = {
       employeeId: 'employee-1',
       projectId: 'project-1',
+      resourceRequestId: 'request-1',
       startDate: new Date('2026-12-01'),
+      endDate: new Date('2026-12-31'),
       allocationPercentage: 50,
-      workMode: WorkMode.HYBRID,
-      shift: Shift.MORNING,
     };
     service.createAllocation.mockResolvedValue({ id: 'allocation-1' });
 

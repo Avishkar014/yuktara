@@ -228,7 +228,17 @@ describe("ResourceRequestsPage workflow", () => {
       expectedFulfillmentDate: "2026-02-20",
       mandatorySkills: [{ skillId: "skill-1", minimumProficiency: 3 }],
     });
-  }, 10000);
+    expect(
+      await screen.findByText(
+        "Resource request created and submitted successfully.",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /Create resource request/i }),
+      ).not.toBeInTheDocument();
+    });
+  }, 20000);
 
   it("updates a draft and reconciles its skills", async () => {
     const draft = { ...baseRequest, status: "DRAFT" as const };

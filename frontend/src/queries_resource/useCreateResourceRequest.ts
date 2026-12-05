@@ -7,6 +7,7 @@ import { resourceRequestApi } from "../api/apiClient";
 import type {
   ResourceRequest,
   ResourceRequestFormData,
+  UpdateResourceRequestPayload,
 } from "../api/apiClient";
 
 type CreateOptions = Omit<
@@ -22,7 +23,7 @@ type CreateOptions = Omit<
 
 type UpdateVariables = {
   id: string;
-  data: Partial<ResourceRequestFormData>;
+  data: UpdateResourceRequestPayload;
 };
 
 type UpdateOptions = Omit<
@@ -53,15 +54,7 @@ export const resourceRequestFormSchema = z.object({
   expectedFulfillmentDate: z.string().optional(),
   experienceRange: z.string().optional(),
   mandatoryCertificationName: z.string().optional(),
-  status: z.enum([
-    "DRAFT",
-    "SUBMITTED",
-    "APPROVED",
-    "REJECTED",
-    "FULFILLED",
-    "CANCELLED",
-    "EXPIRED",
-  ]),
+  status: z.enum(["DRAFT", "SUBMITTED"]),
   mandatorySkills: z.array(z.object({
     skillId: z.string().min(1, "Skill is required"),
     minimumProficiency: z.number().int().min(1).max(5),

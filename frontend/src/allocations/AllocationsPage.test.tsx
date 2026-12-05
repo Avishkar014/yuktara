@@ -8,6 +8,12 @@ import {
   useAllocation, useAllocationMatches, useAllocations, useCancelAllocation,
   useCreateAllocation, useUpdateAllocation, useUpdateAllocationStatus,
 } from "../queries_allocations/useAllocations";
+import {
+  useAddShortlistCandidate,
+  useRemoveShortlistCandidate,
+  useResourceRequestShortlist,
+  useUpdateShortlistNotes,
+} from "../queries_resource/useResourceRequestShortlist";
 
 vi.mock("../auth/AuthProvider", () => ({ useAuth: vi.fn() }));
 vi.mock("../queries_resource/useResourceRequestsList", () => ({ useResourceRequestsList: vi.fn() }));
@@ -15,6 +21,12 @@ vi.mock("../queries_allocations/useAllocations", () => ({
   useAllocation: vi.fn(), useAllocationMatches: vi.fn(), useAllocations: vi.fn(),
   useCancelAllocation: vi.fn(), useCreateAllocation: vi.fn(), useUpdateAllocation: vi.fn(),
   useUpdateAllocationStatus: vi.fn(),
+}));
+vi.mock("../queries_resource/useResourceRequestShortlist", () => ({
+  useResourceRequestShortlist: vi.fn(),
+  useAddShortlistCandidate: vi.fn(),
+  useRemoveShortlistCandidate: vi.fn(),
+  useUpdateShortlistNotes: vi.fn(),
 }));
 
 const request = {
@@ -44,6 +56,27 @@ const pendingAllocation = {
   employee: eligibleCandidate.employee, resourceRequest: { id: "request-1", title: "Platform engineer" }, history: [], auditLogs: [],
 };
 const mutation = { mutateAsync: vi.fn(), isPending: false };
+const shortlistMutation = { mutateAsync: vi.fn(), isPending: false };
+const shortlistEntry = {
+  id: "shortlist-1",
+  resourceRequestId: request.id,
+  employeeId: eligibleCandidate.employee.id,
+  shortlistedById: "resource-manager-1",
+  notes: "Strong platform match",
+  createdAt: "2026-12-03T00:00:00.000Z",
+  updatedAt: "2026-12-03T00:00:00.000Z",
+  employee: {
+    ...eligibleCandidate.employee,
+    employeeNumber: eligibleCandidate.employee.employeeNumber,
+    shift: null,
+    location: "Pune",
+  },
+  shortlistedBy: {
+    id: "resource-manager-1",
+    displayName: "Resource Manager",
+    email: "manager@example.test",
+  },
+};
 
 function setMatches(candidates = [eligibleCandidate, conflictedCandidate]) {
   vi.mocked(useAllocationMatches).mockReturnValue({ data: { resourceRequestId: request.id, candidates }, isLoading: false, isError: false } as never);
@@ -66,7 +99,16 @@ describe("AllocationsPage workflow", () => {
     vi.mocked(useUpdateAllocation).mockReturnValue(mutation as never);
     vi.mocked(useUpdateAllocationStatus).mockReturnValue(mutation as never);
     vi.mocked(useCancelAllocation).mockReturnValue(mutation as never);
+    vi.mocked(useResourceRequestShortlist).mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+    } as never);
+    vi.mocked(useAddShortlistCandidate).mockReturnValue(shortlistMutation as never);
+    vi.mocked(useRemoveShortlistCandidate).mockReturnValue(shortlistMutation as never);
+    vi.mocked(useUpdateShortlistNotes).mockReturnValue(shortlistMutation as never);
     mutation.mutateAsync.mockResolvedValue(pendingAllocation);
+    shortlistMutation.mutateAsync.mockResolvedValue(shortlistEntry);
   });
 
   it("displays explainable matching and a capacity conflict", async () => {
@@ -81,13 +123,42 @@ describe("AllocationsPage workflow", () => {
     expect(screen.getAllByText(/All mandatory skills meet/).length).toBeGreaterThan(0);
   });
 
-  it("shortlists an eligible candidate for the active review", async () => {
+  it("persists an eligible candidate in the saved shortlist", async () => {
+    const user = userEvent.setup();
+    const view = render(<AllocationsPage />);
+    await selectRequest(user);
+    await user.click(screen.getByRole("button", { name: "Shortlist" }));
+    await waitFor(() => expect(shortlistMutation.mutateAsync).toHaveBeenCalledWith({
+      requestId: request.id,
+      employeeId: eligibleCandidate.employee.id,
+    }));
+    expect(screen.getByText(/added to the persisted shortlist/i)).toBeInTheDocument();
+
+    vi.mocked(useResourceRequestShortlist).mockReturnValue({
+      data: [shortlistEntry],
+      isLoading: false,
+      isError: false,
+    } as never);
+    view.rerender(<AllocationsPage />);
+    expect(screen.getAllByText("Shortlisted").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Strong platform match/).length).toBeGreaterThan(0);
+  });
+
+  it("removes a persisted shortlisted candidate", async () => {
+    vi.mocked(useResourceRequestShortlist).mockReturnValue({
+      data: [shortlistEntry],
+      isLoading: false,
+      isError: false,
+    } as never);
     const user = userEvent.setup();
     render(<AllocationsPage />);
     await selectRequest(user);
-    await user.click(screen.getByRole("button", { name: "Shortlist" }));
-    expect(screen.getByText("Shortlisted")).toBeInTheDocument();
-    expect(screen.getByText(/added to this review shortlist/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(shortlistMutation.mutateAsync).toHaveBeenCalledWith({
+      requestId: request.id,
+      employeeId: eligibleCandidate.employee.id,
+    }));
+    expect(screen.getByText(/removed from the persisted shortlist/i)).toBeInTheDocument();
   });
 
   it("validates dates before initiating an allocation", async () => {
@@ -96,7 +167,7 @@ describe("AllocationsPage workflow", () => {
     await selectRequest(user);
     await user.click(screen.getByRole("button", { name: "Allocate" }));
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-12-30" } });
-    await user.click(screen.getByRole("button", { name: "Confirm allocation" }));
+    await user.click(screen.getByRole("button", { name: "Submit allocation" }));
     expect(screen.getByText(/within the approved request date range/i)).toBeInTheDocument();
     expect(mutation.mutateAsync).not.toHaveBeenCalled();
   });
@@ -107,9 +178,28 @@ describe("AllocationsPage workflow", () => {
     await selectRequest(user);
     await user.click(screen.getByRole("button", { name: "Allocate" }));
     fireEvent.change(screen.getByLabelText("Allocation percentage"), { target: { value: "150" } });
-    await user.click(screen.getByRole("button", { name: "Confirm allocation" }));
+    await user.click(screen.getByRole("button", { name: "Submit allocation" }));
     expect(screen.getByText(/between 1 and 100/i)).toBeInTheDocument();
     expect(mutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("submits an allocation for Resource Manager confirmation", async () => {
+    const user = userEvent.setup();
+    render(<AllocationsPage />);
+    await selectRequest(user);
+    await user.click(screen.getByRole("button", { name: "Allocate" }));
+    await user.click(screen.getByRole("button", { name: "Submit allocation" }));
+
+    await waitFor(() => expect(mutation.mutateAsync).toHaveBeenCalledWith({
+      employeeId: "employee-1",
+      projectId: "project-1",
+      resourceRequestId: "request-1",
+      allocationPercentage: 60,
+      startDate: "2026-01-01",
+      endDate: "2026-06-30",
+      notes: undefined,
+    }));
+    expect(screen.getByText(/pending Resource Manager confirmation/i)).toBeInTheDocument();
   });
 
   it("confirms a pending allocation after user confirmation", async () => {
@@ -121,14 +211,106 @@ describe("AllocationsPage workflow", () => {
     expect(screen.getByText("Confirm this allocation?")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm allocation" }));
     await waitFor(() => expect(mutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "allocation-1", status: "CONFIRMED" })));
+    await waitFor(() =>
+      expect(screen.queryByText("Confirm this allocation?")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Allocation confirmed successfully.")).toBeInTheDocument();
+  });
+
+  it("clears the selected request when it is no longer approved", async () => {
+    const user = userEvent.setup();
+    const view = render(<AllocationsPage />);
+    await selectRequest(user);
+    expect(vi.mocked(useAllocationMatches).mock.calls.at(-1)?.[0]).toBe(request.id);
+
+    vi.mocked(useResourceRequestsList).mockReturnValue({
+      data: { data: [], page: 1, limit: 100, total: 0, totalPages: 0 },
+      isLoading: false,
+      isError: false,
+    } as never);
+    view.rerender(<AllocationsPage />);
+
+    await waitFor(() =>
+      expect(vi.mocked(useAllocationMatches).mock.calls.at(-1)?.[0]).toBe(""),
+    );
+  });
+
+  it("keeps the request selected after a non-final confirmation", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useAllocation).mockReturnValue({
+      data: pendingAllocation,
+      isLoading: false,
+      isError: false,
+    } as never);
+    render(<AllocationsPage />);
+    await selectRequest(user);
+    await user.click(screen.getByRole("button", { name: "Details" }));
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await user.click(screen.getByRole("button", { name: "Confirm allocation" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Allocation confirmed successfully.")).toBeInTheDocument(),
+    );
+    expect(vi.mocked(useAllocationMatches).mock.calls.at(-1)?.[0]).toBe(request.id);
   });
 
   it("hides initiation actions without allocation permissions", async () => {
-    const user = userEvent.setup();
     vi.mocked(useAuth).mockReturnValue({ hasPermission: () => false } as never);
     render(<AllocationsPage />);
-    await selectRequest(user);
     expect(screen.queryByRole("button", { name: "Shortlist" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Allocate" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Approved resource request")).not.toBeInTheDocument();
+  });
+
+  it("allows a project manager to shortlist and initiate without allocation-management access", async () => {
+    const projectManagerPermissions = [
+      "allocations.read",
+      "allocations.initiate",
+    ];
+    vi.mocked(useAuth).mockReturnValue({
+      hasPermission: (permissions: string[]) =>
+        permissions.some((permission) =>
+          projectManagerPermissions.includes(permission),
+        ),
+    } as never);
+
+    const user = userEvent.setup();
+    render(<AllocationsPage />);
+    await selectRequest(user);
+
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allocate" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Modify" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  });
+
+  it("allows a resource manager to shortlist and manage allocations", async () => {
+    const resourceManagerPermissions = [
+      "allocations.read",
+      "allocations.initiate",
+      "allocations.manage",
+    ];
+    vi.mocked(useAuth).mockReturnValue({
+      hasPermission: (permissions: string[]) =>
+        permissions.some((permission) =>
+          resourceManagerPermissions.includes(permission),
+        ),
+    } as never);
+    vi.mocked(useAllocation).mockReturnValue({
+      data: pendingAllocation,
+      isLoading: false,
+      isError: false,
+    } as never);
+
+    const user = userEvent.setup();
+    render(<AllocationsPage />);
+    await selectRequest(user);
+    await user.click(screen.getByRole("button", { name: "Details" }));
+
+    expect(screen.getByRole("button", { name: "Shortlist" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Modify" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 });

@@ -26,7 +26,8 @@ from `backend/` or `frontend/`.
 | Validation | `class-validator`, `class-transformer` |
 | Testing | Jest, ts-jest, Nest HTTP authorization tests, Vitest |
 
-Node.js 22 is recommended. The backend package declares Node.js `>=22.22.3`.
+Node.js 22.22.3 is required. The root `.nvmrc` and both package manifests pin the
+ supported range to `>=22.22.3 <23`; CI uses Node.js `22.22.3`.
 
 ## Core Workflows
 
@@ -37,12 +38,14 @@ Node.js 22 is recommended. The backend package declares Node.js `>=22.22.3`.
 - Review request status and approval history.
 - View matching results for eligible approved requests.
 - Shortlist eligible candidates and initiate allocations when authorized.
+- Shortlisting requires `allocations.initiate` or `allocations.manage`.
 
 ### Resource Manager
 
 - Review submitted resource requests.
 - Approve or reject requests with comments and rejection reasons.
 - Review employee matches and explanations.
+- Shortlist and recommend eligible candidates.
 - Manage allocations, confirmations, and conflicts.
 - Access workforce analytics.
 
@@ -104,7 +107,7 @@ session is refreshed.
 | `/audit-logs` | `audit.read` |
 | `/employees/bulk-upload` | `employees.manage` |
 | `/employees/new` | `employees.manage` |
-| `/employees/:id` | `employees.manage` |
+| `/employees/:id` | `employees.read.all`; edits still require `employees.manage` |
 | `/my-profile` | `employees.read.own` and a linked employee profile |
 | `/admin/users` | `users.manage` and the `ADMIN` role |
 
@@ -116,6 +119,8 @@ duplicate those algorithms.
 - Employee allocation cannot exceed 100 percent for overlapping periods.
 - An allocation cannot begin before the employee hire date.
 - Allocation dates must fall within the approved resource-request dates.
+- Employee matching and allocation creation require an approved resource request.
+- Project Managers initiate allocations as pending; Resource Managers confirm them.
 - Mandatory skills and certification validity are evaluated during matching.
 - Duplicate and conflicting allocations are rejected.
 - Allocation creation and confirmation use transactional validation and
@@ -123,9 +128,12 @@ duplicate those algorithms.
 - Allocation history and audit history are retained.
 - Client-supplied actor identifiers cannot replace the authenticated actor.
 
-Candidate shortlisting and recommendation currently use shortlist state in the
-allocation page. A dedicated persisted shortlist/recommendation API is not
-currently implemented.
+Candidate shortlisting and recommendation use persisted shortlist state on the
+resource request. The shortlist API authorizes Project Managers through
+`allocations.initiate` and Resource Managers through `allocations.manage` (or
+their equivalent allocation-initiation permission). Resource Manager
+confirmation and allocation modification remain restricted to
+`allocations.manage`.
 
 ## Repository Structure
 
@@ -163,7 +171,7 @@ yuktara/
 │   │   ├── resource-requests/   # Request and approval workflow
 │   │   └── skills-repository/   # Skill catalogue
 │   └── package.json
-├── infra/                       # Deployment infrastructure
+├── infra/                       # Empty future-infrastructure scaffold
 ├── .github/workflows/           # CI workflows
 ├── ARCHITECTURE.md
 ├── design-system.md
@@ -172,12 +180,14 @@ yuktara/
 
 ## Prerequisites
 
-- Node.js 22
+- Node.js `22.22.3` or newer within major version 22 (see root `.nvmrc`)
 - npm
 - PostgreSQL
 - A configured backend `.env` file
 
-Docker and Redis are not required by the current backend or frontend runtime.
+Docker, Docker Compose, NGINX, Redis, and Kubernetes are not implemented or
+required by the current backend or frontend runtime. The empty
+`infra/docker/nginx/` directory is only a future-infrastructure scaffold.
 
 ## Local Setup
 
@@ -258,6 +268,115 @@ The Vite development server proxies `/api` to
 `http://127.0.0.1:4000` by default. Override it with
 `VITE_API_PROXY_TARGET` when required.
 
+## Production Configuration
+
+The production deployment host, process supervisor, reverse proxy, static
+asset host, PostgreSQL service, secret manager, and backup schedule are not
+implemented in this repository. They must be provided by the selected
+platform.
+
+### Required Environment Variables
+
+Backend variables are injected into the API process by the deployment
+platform. Do not place production values in this repository.
+
+| Variable | Required | Purpose |
+|---|---:|---|
+| `NODE_ENV` | Yes | Set to `production` to enable production security validation and disable Swagger UI by default. |
+| `DATABASE_URL` | Yes | PostgreSQL connection URL used by Prisma. Use a restricted production database role and TLS where the platform supports it. |
+| `JWT_ACCESS_SECRET` | Yes | Secret used to sign access tokens. Must contain at least 32 characters and come from the platform secret manager. |
+| `JWT_ACCESS_TTL_SECONDS` | Recommended | Access-token lifetime in seconds. Defaults to `900`. |
+| `JWT_REFRESH_TTL_DAYS` | Recommended | Refresh-session and refresh-cookie lifetime in days. Defaults to `7`. |
+| `REFRESH_COOKIE_NAME` | Recommended | HTTP-only refresh-cookie name. Defaults to `yuktara_refresh`. |
+| `COOKIE_SECURE` | Yes | Must be `true` in production so the refresh cookie is HTTPS-only. |
+| `CORS_ORIGINS` | Cross-origin only | Comma-separated exact frontend origins. Wildcards are rejected because credentialed requests are enabled. Production origins must use HTTPS. |
+| `TRUST_PROXY_HOPS` | Proxy deployments | Exact number of trusted reverse-proxy hops. Keep `0` when the API is reached directly. |
+| `PORT` | No | API port. Defaults to `4000` and must be between `1` and `65535`. |
+| `SWAGGER_ENABLED` | No | Set to `false` to disable Swagger UI explicitly. It is disabled by default in production. |
+| `SWAGGER_PATH` | No | Swagger UI route when documentation is explicitly enabled. Defaults to `api/docs`. |
+
+Frontend variables are embedded at build time:
+
+| Variable | Required | Purpose |
+|---|---:|---|
+| `VITE_API_BASE_URL` | No | API base URL. Defaults to `/api`, which is appropriate for same-origin hosting behind a reverse proxy. |
+| `VITE_API_PROXY_TARGET` | No | Vite development-server proxy target only; it is not a production frontend setting. |
+
+The administrator bootstrap command has a separate, one-time operator
+configuration (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_DISPLAY_NAME`).
+Those variables are not API runtime requirements and must not be supplied to
+routine application startup.
+
+### HTTPS, Proxy, CORS, and Cookie Requirements
+
+- Terminate public TLS at a trusted reverse proxy, load balancer, or platform
+  ingress. The Nest application does not create an HTTPS listener.
+- Redirect public HTTP traffic to HTTPS.
+- Set `COOKIE_SECURE=true` in production. The refresh cookie is HTTP-only and
+  scoped to `/api/auth`.
+- For a same-origin deployment, keep the default `VITE_API_BASE_URL=/api`
+  and route `/api` to the backend at the HTTPS edge.
+- For a cross-origin frontend/API deployment, configure every trusted frontend
+  origin in `CORS_ORIGINS`. Do not use `*`; credentialed requests require
+  exact origins.
+- Set `TRUST_PROXY_HOPS` to the actual number of trusted proxies in front of
+  the API. An incorrect value can cause client addresses to be derived from
+  untrusted forwarded headers.
+- Restrict the API and PostgreSQL to private network paths where possible,
+  and use TLS for the PostgreSQL connection when the platform provides it.
+
+### Database Deployment, Backup, and Restore
+
+Application startup never applies migrations. Migration deployment is a
+separate controlled release step:
+
+1. Take a platform-managed or verified PostgreSQL backup and confirm that it
+   can be restored in a non-production environment.
+2. Run `npx prisma migrate status` against the intended production database
+   and review pending migrations.
+3. Run `npx prisma migrate deploy` as a dedicated deployment identity. Grant
+   only the privileges needed to apply the committed migrations.
+4. Run `npx prisma generate` when the Prisma schema or client changed, then
+   build and deploy the application artifact.
+5. Verify migration status, the public health endpoint, login, and a small
+   set of read-only critical workflows.
+
+Never use `prisma migrate reset`, truncate tables, or delete production data
+as a normal deployment or rollback mechanism. Prefer a reviewed forward-fix
+migration. If a restore is required, restore into a separate empty database
+first, validate schema and representative workflows, and use an approved
+cutover procedure. Because audit records are protected by an immutability
+trigger, database restores must be planned explicitly so compliance history
+is not accidentally lost or altered.
+
+### Production Deployment Checklist
+
+- [ ] CI passed for the exact commit being released.
+- [ ] Node.js `22.22.3` is used for both builds.
+- [ ] Backend and frontend production artifacts were built from the release
+      commit.
+- [ ] Production secrets were injected from the secret manager; no `.env`
+      file or secret was copied into an artifact.
+- [ ] `NODE_ENV=production`, `COOKIE_SECURE=true`, and a strong
+      `JWT_ACCESS_SECRET` are set.
+- [ ] `CORS_ORIGINS` contains only the required exact HTTPS origins, or the
+      frontend and API are same-origin and no cross-origin origin is needed.
+- [ ] `TRUST_PROXY_HOPS` matches the known ingress topology.
+- [ ] HTTPS is terminated at the trusted edge and HTTP redirects to HTTPS.
+- [ ] The reverse proxy forwards the required host/protocol headers and does
+      not allow untrusted clients to spoof them.
+- [ ] PostgreSQL connectivity, TLS, database-role privileges, and network
+      restrictions were verified without exposing the connection string.
+- [ ] A current backup exists and a restore has been tested in staging.
+- [ ] `npx prisma migrate status` was reviewed and `npx prisma migrate deploy`
+      completed as a separate controlled step.
+- [ ] Swagger UI is disabled in production unless explicitly required.
+- [ ] Health checks, graceful shutdown, log collection, and alerting were
+      verified in the target platform.
+- [ ] The frontend was served over HTTPS with SPA fallback routing to
+      `index.html` and `/api` routed to the backend when using the default
+      same-origin API URL.
+
 ## Administrator Bootstrap
 
 The bootstrap script is an explicit administrative operation. It creates or
@@ -268,7 +387,9 @@ Required environment variables:
 
 ```dotenv
 ADMIN_EMAIL="admin@example.com"
-ADMIN_PASSWORD="a-password-with-at-least-12-characters"
+# Generate a unique local password; do not reuse or commit it.
+# node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+ADMIN_PASSWORD="<paste-the-generated-local-password-here>"
 ADMIN_DISPLAY_NAME="Platform Administrator"
 ```
 
@@ -372,15 +493,26 @@ production build.
 
 ## Verification Status
 
-As of December 3, 2026, the latest local verification run completed with:
+As of December 5, 2026, the latest local verification run completed with:
 
-- Backend: 124 standard tests passed, 9 opt-in integration tests skipped.
-- Backend HTTP RBAC suite: 21 tests passed.
-- Frontend: 92 tests passed (18 files).
+- Backend: 183 standard tests passed across 36 suites; 9 opt-in database
+  integration tests skipped in 2 suites.
+- Backend HTTP RBAC suite: 27 tests passed.
+- Backend Phase 10 security suite: 7 tests passed.
+- Backend OpenAPI integration suite: 5 tests passed.
+- Frontend: 112 tests passed (21 files).
 - Backend production build (`nest build`): passed.
-- Backend production-source typecheck (`tsc --noEmit -p tsconfig.build.json`): passed.
+- Backend typecheck (`tsc --noEmit -p tsconfig.json`): passed.
 - Frontend TypeScript and production build (`tsc -b && vite build`): passed.
-- Frontend lint (`eslint .`): passed.
+- Prisma schema validation: passed without a database connection.
+- Generated OpenAPI document: 57 paths and 127 schemas; all Phase 16 paths
+  and schemas remain present.
+- GitHub Actions YAML parsing: all three workflow files are valid.
+
+The local shell exposed Node.js `20.19.5`, while the project and CI pin
+Node.js `22.22.3`. The checks above passed on the available local runtime,
+but the supported Node.js 22 build should also be confirmed in CI or the
+deployment image before release.
 
 These results are automated-test evidence. They are not a substitute for live
 browser verification using real non-production accounts.
@@ -388,12 +520,12 @@ browser verification using real non-production accounts.
 ### CI Workflows
 
 The repository has three GitHub Actions workflows under `.github/workflows/`,
-each triggered on pull requests and pushes to `main`, using Node.js 22 with npm
+each triggered on pull requests and pushes to `main`, using Node.js `22.22.3` with npm
 caching and separate jobs:
 
 | Workflow | Jobs |
 |---|---|
-| `test.yml` | `backend-unit`, `backend-rbac`, `frontend` |
+| `test.yml` | `backend-unit`, `backend-rbac`, `backend-security`, `prisma-validate`, `dependency-audit`, `frontend` |
 | `build.yml` | `backend`, `frontend` |
 | `lint.yml` | `backend-typecheck`, `frontend` |
 
@@ -402,6 +534,11 @@ The backend jobs run `npx prisma generate` with a non-secret placeholder
 `env()` at config-load time and throws when it is missing, even though
 generation never opens a database connection. The placeholder satisfies that
 lookup only; no real credential is involved and no database is contacted.
+
+`test.yml` additionally runs `npm run test:security` (Phase 10 rate-limit,
+throttling, refresh-rotation, and security-header tests), `npx prisma
+validate`, and `npm audit --audit-level=high` for both `backend` and
+`frontend` (the audit job reads the lockfiles only and needs no install).
 
 **These workflows have been validated locally against a simulated CI
 environment (no `.env` present, placeholder `DATABASE_URL`), but they have not

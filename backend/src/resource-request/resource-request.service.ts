@@ -33,7 +33,6 @@ export class ResourceRequestService {
       RequestStatus.EXPIRED,
     ],
     [RequestStatus.APPROVED]: [
-      RequestStatus.FULFILLED,
       RequestStatus.CANCELLED,
       RequestStatus.EXPIRED,
     ],
@@ -99,6 +98,47 @@ export class ResourceRequestService {
       );
     }
 
+    if (data.dateRangeEnd && data.dateRangeEnd < data.dateRangeStart) {
+      throw new BadRequestException(
+        'dateRangeEnd must be on or after dateRangeStart',
+      );
+    }
+
+    if (
+      data.expectedFulfillmentDate &&
+      data.expectedFulfillmentDate < data.dateRangeStart
+    ) {
+      throw new BadRequestException(
+        'expectedFulfillmentDate must be on or after dateRangeStart',
+      );
+    }
+
+    const mandatorySkillIds = (data.mandatorySkills ?? []).map(
+      (skill) => skill.skillId,
+    );
+    const preferredSkillIds = (data.preferredSkills ?? []).map(
+      (skill) => skill.skillId,
+    );
+    if (new Set(mandatorySkillIds).size !== mandatorySkillIds.length) {
+      throw new BadRequestException(
+        'mandatorySkills must not contain duplicate skill IDs',
+      );
+    }
+    if (new Set(preferredSkillIds).size !== preferredSkillIds.length) {
+      throw new BadRequestException(
+        'preferredSkills must not contain duplicate skill IDs',
+      );
+    }
+    const mandatorySkillIdSet = new Set(mandatorySkillIds);
+    const overlappingSkillId = preferredSkillIds.find((skillId) =>
+      mandatorySkillIdSet.has(skillId),
+    );
+    if (overlappingSkillId) {
+      throw new BadRequestException(
+        `Skill ${overlappingSkillId} cannot be both mandatory and preferred`,
+      );
+    }
+
     const requester = await this.prisma.user.findUnique({
       where: { id: requesterId },
       select: { id: true, displayName: true, email: true },
@@ -111,47 +151,78 @@ export class ResourceRequestService {
     const result = await this.prisma.$transaction(async (tx) => {
       const project = await tx.project.findUnique({
         where: { id: data.projectId },
+        select: { id: true },
       });
 
       if (!project) {
         throw new NotFoundException('Project not found');
       }
 
-      const resourceRequest = await tx.resourceRequest.create({
-        data: {
-          projectId: data.projectId,
-          requesterId,
-          title: data.title,
-          description: data.description,
-          headcount: data.headcount,
-          experienceRange: data.experienceRange,
-          mandatoryCertificationName: data.mandatoryCertificationName,
-          allocationPercentage: data.allocationPercentage,
-          dateRangeStart: data.dateRangeStart,
-          dateRangeEnd: data.dateRangeEnd,
-          workMode: data.workMode,
-          location: data.location,
-          shift: data.shift,
-          priority: data.priority,
-          billingStatus: data.billingStatus,
-          businessJustification: data.businessJustification,
-          expectedFulfillmentDate: data.expectedFulfillmentDate,
-          status: data.status,
-          resourceRequestSkills: {
-            create: [
-              ...(data.mandatorySkills ?? []).map((s) => ({
-                skillId: s.skillId,
-                mandatory: true,
-                minimumProficiency: s.minimumProficiency,
-              })),
-              ...(data.preferredSkills ?? []).map((s) => ({
-                skillId: s.skillId,
-                mandatory: false,
-                minimumProficiency: s.minimumProficiency,
-              })),
-            ],
-          },
+      const skillIds = Array.from(
+        new Set([
+          ...(data.mandatorySkills ?? []).map((skill) => skill.skillId),
+          ...(data.preferredSkills ?? []).map((skill) => skill.skillId),
+        ]),
+      );
+      if (skillIds.length > 0) {
+        const existingSkills = await tx.skill.findMany({
+          where: { id: { in: skillIds } },
+          select: { id: true },
+        });
+        const existingSkillIds = new Set(
+          existingSkills.map((skill) => skill.id),
+        );
+        const missingSkillId = skillIds.find(
+          (skillId) => !existingSkillIds.has(skillId),
+        );
+        if (missingSkillId) {
+          throw new NotFoundException(`Skill not found: ${missingSkillId}`);
+        }
+      }
+
+      const createData: Prisma.ResourceRequestCreateInput = {
+        project: {
+          connect: { id: data.projectId },
         },
+        requesterId,
+        title: data.title,
+        description: data.description,
+        headcount: data.headcount,
+        experienceRange: data.experienceRange,
+        mandatoryCertificationName: data.mandatoryCertificationName,
+        allocationPercentage: data.allocationPercentage,
+        dateRangeStart: data.dateRangeStart,
+        dateRangeEnd: data.dateRangeEnd ?? data.dateRangeStart,
+        workMode: data.workMode,
+        location: data.location ?? '',
+        shift: data.shift,
+        priority: data.priority,
+        billingStatus: data.billingStatus,
+        businessJustification: data.businessJustification,
+        expectedFulfillmentDate: data.expectedFulfillmentDate,
+        status: data.status,
+        resourceRequestSkills: {
+          create: [
+            ...(data.mandatorySkills ?? []).map((skill) => ({
+              skill: {
+                connect: { id: skill.skillId },
+              },
+              mandatory: true,
+              minimumProficiency: skill.minimumProficiency,
+            })),
+            ...(data.preferredSkills ?? []).map((skill) => ({
+              skill: {
+                connect: { id: skill.skillId },
+              },
+              mandatory: false,
+              minimumProficiency: skill.minimumProficiency ?? 1,
+            })),
+          ],
+        },
+      };
+
+      const resourceRequest = await tx.resourceRequest.create({
+        data: createData,
       });
 
       const notificationRows: Prisma.NotificationCreateManyInput[] = [];
@@ -360,6 +431,12 @@ export class ResourceRequestService {
     if (targetStatus !== RequestStatus.REJECTED && rejectionReason) {
       throw new BadRequestException(
         'rejectionReason can only be provided when rejecting a request',
+      );
+    }
+
+    if (targetStatus === RequestStatus.FULFILLED) {
+      throw new BadRequestException(
+        'Request fulfillment is managed automatically from confirmed allocations',
       );
     }
 

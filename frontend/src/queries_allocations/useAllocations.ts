@@ -30,6 +30,10 @@ export function useAllocationMatches(resourceRequestId: string) {
     queryKey: ["/allocations/matches", resourceRequestId],
     queryFn: () => allocationApi.matches(resourceRequestId).then((response) => response.data),
     enabled: Boolean(resourceRequestId),
+    retry: (failureCount, error) => {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      return status !== 400 && failureCount < 2;
+    },
   });
 }
 
@@ -52,6 +56,7 @@ export function useUpdateAllocation() {
       await queryClient.invalidateQueries({ queryKey: ["/allocations"] });
       await queryClient.invalidateQueries({ queryKey: ["/allocations", data.id] });
       await queryClient.invalidateQueries({ queryKey: ["/allocations/matches"] });
+      await queryClient.invalidateQueries({ queryKey: ["/resource-requests"] });
     },
   });
 }
@@ -62,9 +67,15 @@ export function useUpdateAllocationStatus() {
     mutationFn: ({ id, status, reason }) =>
       allocationApi.updateStatus(id, status, reason).then((response) => response.data),
     onSuccess: async (data) => {
-      await queryClient.invalidateQueries({ queryKey: ["/allocations"] });
-      await queryClient.invalidateQueries({ queryKey: ["/allocations", data.id] });
-      await queryClient.invalidateQueries({ queryKey: ["/allocations/matches"] });
+      // Matching is intentionally not refreshed here. A final confirmation can
+      // fulfil the request, after which the matching API correctly returns 400.
+      // Cache refreshes are best-effort and must not turn a successful server
+      // mutation into a rejected client mutation.
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ["/allocations"] }),
+        queryClient.invalidateQueries({ queryKey: ["/allocations", data.id] }),
+        queryClient.invalidateQueries({ queryKey: ["/resource-requests"] }),
+      ]);
     },
   });
 }
@@ -77,6 +88,7 @@ export function useCancelAllocation() {
       await queryClient.invalidateQueries({ queryKey: ["/allocations"] });
       await queryClient.invalidateQueries({ queryKey: ["/allocations", data.id] });
       await queryClient.invalidateQueries({ queryKey: ["/allocations/matches"] });
+      await queryClient.invalidateQueries({ queryKey: ["/resource-requests"] });
     },
   });
 }

@@ -29,7 +29,7 @@ describe('AllocationService capacity and history', () => {
       allocationPercentage: baseDto.allocationPercentage,
       startDate: baseDto.startDate,
       endDate: baseDto.endDate,
-      status: 'CONFIRMED',
+      status: 'PENDING',
     };
     const tx = {
       $queryRaw: jest.fn(),
@@ -51,8 +51,21 @@ describe('AllocationService capacity and history', () => {
         }),
       },
       allocation: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'allocation-1',
+          employeeId: 'employee-1',
+          resourceRequestId: 'request-1',
+          allocationPercentage: baseDto.allocationPercentage,
+          startDate: baseDto.startDate,
+          endDate: baseDto.endDate,
+          status: 'PENDING',
+        }),
+        findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue(existingAllocations),
         create: jest.fn().mockResolvedValue(allocation),
+        update: jest.fn().mockImplementation(({ data }) =>
+          Promise.resolve({ ...allocation, ...data }),
+        ),
       },
       auditLog: { create: jest.fn() },
       allocationHistory: { create: jest.fn().mockResolvedValue({ id: 'history-1' }) },
@@ -62,7 +75,19 @@ describe('AllocationService capacity and history', () => {
       user: { findMany: jest.fn().mockResolvedValue([{ id: 'employee-user-1' }]) },
       notification: { createMany: jest.fn() },
     };
-    return { service: new AllocationService(prisma as unknown as PrismaService), tx, prisma };
+    const fulfillmentService = {
+      lockRequest: jest.fn(),
+      reconcile: jest.fn(),
+    };
+    return {
+      service: new AllocationService(
+        prisma as unknown as PrismaService,
+        fulfillmentService as any,
+      ),
+      tx,
+      prisma,
+      fulfillmentService,
+    };
   }
 
   it('allows capacity at exactly 100% and records actor history atomically', async () => {
@@ -74,15 +99,15 @@ describe('AllocationService capacity and history', () => {
 
     expect(tx.allocation.create).toHaveBeenCalled();
     expect(tx.allocationHistory.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ actorId, newPercentage: 40, newStatus: 'CONFIRMED' }),
+      data: expect.objectContaining({ actorId, newPercentage: 40, newStatus: 'PENDING' }),
     }));
     expect(prisma.notification.createMany).toHaveBeenCalledWith({
       data: [{
         userId: 'employee-user-1',
         allocationHistoryId: 'history-1',
         type: 'ALLOCATION_CREATED',
-        title: 'New allocation',
-        message: 'A new allocation has been added to your profile.',
+        title: 'Allocation submitted',
+        message: 'A new allocation is pending Resource Manager confirmation.',
       }],
       skipDuplicates: true,
     });
@@ -120,5 +145,44 @@ describe('AllocationService capacity and history', () => {
       id: 'allocation-1',
     });
     expect(tx.allocation.create).toHaveBeenCalled();
+  });
+
+  it('requires a pending allocation to pass through confirmation before completion', async () => {
+    const { service, tx } = setup();
+
+    await expect(
+      service.updateAllocationStatus(
+        'allocation-1',
+        { status: 'COMPLETED' as any },
+        actorId,
+      ),
+    ).rejects.toThrow(
+      'Invalid allocation status transition from PENDING to COMPLETED',
+    );
+    expect(tx.allocation.update).not.toHaveBeenCalled();
+  });
+
+  it('allows a Resource Manager to confirm a pending allocation', async () => {
+    const { service, tx } = setup();
+
+    await service.updateAllocationStatus(
+      'allocation-1',
+      { status: 'CONFIRMED' as any, reason: 'Capacity reviewed' },
+      actorId,
+    );
+
+    expect(tx.allocation.update).toHaveBeenCalledWith({
+      where: { id: 'allocation-1' },
+      data: { status: 'CONFIRMED' },
+    });
+    expect(tx.allocationHistory.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          previousStatus: 'PENDING',
+          newStatus: 'CONFIRMED',
+          reason: 'Capacity reviewed',
+        }),
+      }),
+    );
   });
 });

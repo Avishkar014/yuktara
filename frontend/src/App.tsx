@@ -140,7 +140,7 @@ export default function App() {
                         <Route
                           path="/employees/:id"
                           element={
-                            <PermissionGuard anyOf={["employees.manage"]}>
+                            <PermissionGuard anyOf={["employees.read.all"]}>
                               <EmployeeProfilePage />
                             </PermissionGuard>
                           }

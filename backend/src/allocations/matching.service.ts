@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 // Value import (not `import type`) so emitDecoratorMetadata records the
 // PrismaService class for Nest constructor injection.
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,11 +55,14 @@ export type MatchingCandidate = {
 export class MatchingService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findCandidates(resourceRequestId: string): Promise<{
+  async findCandidates(
+    resourceRequestId: string,
+    client: Pick<PrismaService, 'resourceRequest' | 'employee'> = this.prisma,
+  ): Promise<{
     resourceRequestId: string;
     candidates: MatchingCandidate[];
   }> {
-    const request = await this.prisma.resourceRequest.findUnique({
+    const request = await client.resourceRequest.findUnique({
       where: { id: resourceRequestId },
       include: {
         resourceRequestSkills: { include: { skill: true } },
@@ -63,9 +70,14 @@ export class MatchingService {
     });
 
     if (!request) throw new NotFoundException('Resource request not found');
+    if (request.status !== 'APPROVED') {
+      throw new BadRequestException(
+        'Employee matching is only available for approved resource requests',
+      );
+    }
 
     const mandatory = request.resourceRequestSkills.filter((skill) => skill.mandatory);
-    const employees = await this.prisma.employee.findMany({
+    const employees = await client.employee.findMany({
       where: { status: 'ACTIVE' },
       select: {
         id: true,

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { jest } from '@jest/globals';
-import { INestApplication } from '@nestjs/common';
+import { ForbiddenException, INestApplication } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -26,6 +26,8 @@ import { AnalyticsController } from '../analytics/analytics.controller';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { AuditController } from '../audit/audit.controller';
 import { AuditService } from '../audit/audit.service';
+import { ResourceRequestShortlistController } from '../allocations/resource-request-shortlist.controller';
+import { ResourceRequestShortlistService } from '../allocations/resource-request-shortlist.service';
 
 const rolePermissions: Record<string, string[]> = {
   ADMIN: [
@@ -101,11 +103,14 @@ const principals = Object.fromEntries(
   ]),
 ) as Record<string, AuthenticatedUser>;
 
+const resolves = <T>(value: T) =>
+  jest.fn<() => Promise<T>>().mockResolvedValue(value);
+
 describe('RBAC HTTP authorization', () => {
   let app: INestApplication;
   let baseUrl: string;
   let jwtService: JwtService;
-  const allocationCreate = jest.fn().mockResolvedValue({ id: 'allocation-1' });
+  const allocationCreate = resolves({ id: 'allocation-1' });
 
   beforeAll(async () => {
     process.env.JWT_ACCESS_SECRET =
@@ -121,6 +126,7 @@ describe('RBAC HTTP authorization', () => {
         SkillsController,
         AnalyticsController,
         AuditController,
+        ResourceRequestShortlistController,
       ],
       providers: [
         JwtService,
@@ -143,8 +149,8 @@ describe('RBAC HTTP authorization', () => {
         {
           provide: UsersService,
           useValue: {
-            listUsers: jest.fn().mockResolvedValue({ data: [], total: 0 }),
-            listRolesAndPermissions: jest.fn().mockResolvedValue({
+            listUsers: resolves({ data: [], total: 0 }),
+            listRolesAndPermissions: resolves({
               roles: [],
               permissions: [],
             }),
@@ -153,68 +159,96 @@ describe('RBAC HTTP authorization', () => {
         {
           provide: ProjectsService,
           useValue: {
-            listProjects: jest.fn().mockResolvedValue({ data: [] }),
-            getProject: jest.fn().mockResolvedValue({ id: 'project-1' }),
-            createProject: jest.fn().mockResolvedValue({ id: 'project-1' }),
-            updateProject: jest.fn().mockResolvedValue({ id: 'project-1' }),
+            listProjects: resolves({ data: [] }),
+            getProject: resolves({ id: 'project-1' }),
+            createProject: resolves({ id: 'project-1' }),
+            updateProject: resolves({ id: 'project-1' }),
           },
         },
         {
           provide: ResourceRequestService,
           useValue: {
-            createResourceRequest: jest
-              .fn()
-              .mockResolvedValue({ id: 'request-1' }),
-            listResourceRequests: jest.fn().mockResolvedValue({ data: [] }),
-            getResourceRequest: jest.fn().mockResolvedValue({ id: 'request-1' }),
-            getApprovalHistory: jest.fn().mockResolvedValue({ data: [] }),
-            updateResourceRequest: jest.fn().mockResolvedValue({ id: 'request-1' }),
-            addMandatorySkill: jest.fn().mockResolvedValue({ id: 'skill-1' }),
-            updateRequestSkill: jest.fn().mockResolvedValue({ id: 'skill-1' }),
-            removeRequestSkill: jest.fn().mockResolvedValue({ id: 'skill-1' }),
-            updateResourceRequestStatus: jest
-              .fn()
-              .mockResolvedValue({ id: 'request-1' }),
+            createResourceRequest: resolves({ id: 'request-1' }),
+            listResourceRequests: resolves({ data: [] }),
+            getResourceRequest: resolves({ id: 'request-1' }),
+            getApprovalHistory: resolves({ data: [] }),
+            updateResourceRequest: resolves({ id: 'request-1' }),
+            addMandatorySkill: resolves({ id: 'skill-1' }),
+            updateRequestSkill: resolves({ id: 'skill-1' }),
+            removeRequestSkill: resolves({ id: 'skill-1' }),
+            updateResourceRequestStatus: jest.fn(
+              async (
+                _id: string,
+                dto: { status: string },
+                actor: AuthenticatedUser,
+              ) => {
+                if (
+                  ['APPROVED', 'REJECTED', 'FULFILLED', 'EXPIRED'].includes(
+                    dto.status,
+                  ) &&
+                  !actor.permissions.includes('requests.approve')
+                ) {
+                  throw new ForbiddenException(
+                    `Permission "requests.approve" is required to move a request to ${dto.status}`,
+                  );
+                }
+                return { id: 'request-1' };
+              },
+            ),
           },
         },
         {
           provide: AllocationService,
           useValue: {
-            listAllocations: jest.fn().mockResolvedValue({ data: [] }),
-            getAllocation: jest.fn().mockResolvedValue({ id: 'allocation-1' }),
+            listAllocations: resolves({ data: [] }),
+            getAllocation: resolves({ id: 'allocation-1' }),
             createAllocation: allocationCreate,
-            updateAllocation: jest.fn().mockResolvedValue({ id: 'allocation-1' }),
-            updateAllocationStatus: jest
-              .fn()
-              .mockResolvedValue({ id: 'allocation-1' }),
-            cancelAllocation: jest.fn().mockResolvedValue({ id: 'allocation-1' }),
+            updateAllocation: resolves({ id: 'allocation-1' }),
+            updateAllocationStatus: resolves({ id: 'allocation-1' }),
+            cancelAllocation: resolves({ id: 'allocation-1' }),
           },
         },
         {
           provide: MatchingService,
           useValue: {
-            findCandidates: jest.fn().mockResolvedValue({ data: [] }),
+            findCandidates: resolves({ data: [] }),
           },
         },
         {
           provide: EmployeesService,
           useValue: {
-            getOwnProfile: jest.fn().mockResolvedValue({ id: 'employee-1' }),
-            updateOwnProfile: jest.fn().mockResolvedValue({ id: 'employee-1' }),
-            getOwnProfileCompleteness: jest.fn().mockResolvedValue({ score: 100 }),
-            addOwnSkill: jest.fn().mockResolvedValue({ id: 'skill-1' }),
-            updateOwnSkillProficiency: jest.fn().mockResolvedValue({
+            getOwnProfile: resolves({ id: 'employee-1' }),
+            updateOwnProfile: resolves({ id: 'employee-1' }),
+            getOwnProfileCompleteness: resolves({ score: 100 }),
+            addOwnSkill: resolves({ id: 'skill-1' }),
+            updateOwnSkillProficiency: resolves({
               id: 'skill-1',
             }),
-            removeOwnSkill: jest.fn().mockResolvedValue(undefined),
-            addOwnCertification: jest.fn().mockResolvedValue({ id: 'cert-1' }),
-            updateOwnCertification: jest.fn().mockResolvedValue({ id: 'cert-1' }),
-            removeOwnCertification: jest.fn().mockResolvedValue(undefined),
-            listEmployees: jest.fn().mockResolvedValue({ data: [] }),
-            getEmployeeById: jest.fn().mockResolvedValue({ id: 'employee-1' }),
-            getProfileCompleteness: jest.fn().mockResolvedValue({ score: 100 }),
-            listEmployeeCertifications: jest.fn().mockResolvedValue({ data: [] }),
-            createEmployee: jest.fn().mockResolvedValue({ id: 'employee-1' }),
+            removeOwnSkill: resolves(undefined),
+            addOwnCertification: resolves({ id: 'cert-1' }),
+            updateOwnCertification: resolves({ id: 'cert-1' }),
+            removeOwnCertification: resolves(undefined),
+            listEmployees: resolves({ data: [] }),
+            getEmployeeById: jest.fn(
+              async (
+                id: string,
+                viewer?: { employeeId: string | null; canReadAll: boolean },
+              ) => {
+                if (
+                  viewer &&
+                  !viewer.canReadAll &&
+                  viewer.employeeId !== id
+                ) {
+                  throw new ForbiddenException(
+                    'You do not have permission to view this employee profile',
+                  );
+                }
+                return { id };
+              },
+            ),
+            getProfileCompleteness: resolves({ score: 100 }),
+            listEmployeeCertifications: resolves({ data: [] }),
+            createEmployee: resolves({ id: 'employee-1' }),
           },
         },
         {
@@ -224,26 +258,35 @@ describe('RBAC HTTP authorization', () => {
         {
           provide: SkillsService,
           useValue: {
-            listSkills: jest.fn().mockResolvedValue({ data: [] }),
-            createSkill: jest.fn().mockResolvedValue({ id: 'skill-1' }),
-            updateSkill: jest.fn().mockResolvedValue({ id: 'skill-1' }),
+            listSkills: resolves({ data: [] }),
+            createSkill: resolves({ id: 'skill-1' }),
+            updateSkill: resolves({ id: 'skill-1' }),
           },
         },
         {
           provide: AnalyticsService,
           useValue: {
-            getMonthlyUtilization: jest.fn().mockResolvedValue({ data: [] }),
-            getWorkforceDashboard: jest.fn().mockResolvedValue({ data: [] }),
-            getEmployeeDashboard: jest.fn().mockResolvedValue({ data: [] }),
+            getMonthlyUtilization: resolves({ data: [] }),
+            getWorkforceDashboard: resolves({ data: [] }),
+            getEmployeeDashboard: resolves({ data: [] }),
           },
         },
         {
           provide: AuditService,
           useValue: {
-            listAuditLogs: jest.fn().mockResolvedValue({ data: [] }),
-            listRetentionPolicies: jest.fn().mockResolvedValue({ data: [] }),
-            upsertRetentionPolicy: jest.fn().mockResolvedValue({ id: 'policy-1' }),
-            getAuditLog: jest.fn().mockResolvedValue({ id: 'audit-1' }),
+            listAuditLogs: resolves({ data: [] }),
+            listRetentionPolicies: resolves({ data: [] }),
+            upsertRetentionPolicy: resolves({ id: 'policy-1' }),
+            getAuditLog: resolves({ id: 'audit-1' }),
+          },
+        },
+        {
+          provide: ResourceRequestShortlistService,
+          useValue: {
+            listShortlist: resolves([]),
+            addCandidate: resolves({ id: 'shortlist-1' }),
+            updateNotes: resolves({ id: 'shortlist-1' }),
+            removeCandidate: resolves({ success: true }),
           },
         },
       ],
@@ -301,13 +344,19 @@ describe('RBAC HTTP authorization', () => {
     { method: 'POST', path: '/projects', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { name: 'Project' } },
     { method: 'GET', path: '/resource-requests', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'EMPLOYEE'] },
     { method: 'POST', path: '/resource-requests', allowed: ['ADMIN', 'PROJECT_MANAGER'], body: {} },
-    { method: 'PATCH', path: '/resource-requests/request-1/status', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { status: 'APPROVED' } },
+    { method: 'PATCH', path: '/resource-requests/request-1/status', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: { status: 'APPROVED' } },
     { method: 'GET', path: '/employees', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'LEARNING_AND_DEVELOPMENT', 'EMPLOYEE'] },
+    { method: 'GET', path: '/employees/other-employee', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'LEARNING_AND_DEVELOPMENT'] },
     { method: 'GET', path: '/employees/me', allowed: ['ADMIN', 'EMPLOYEE'] },
     { method: 'POST', path: '/employees', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: {} },
     { method: 'GET', path: '/allocations', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'EMPLOYEE'] },
     { method: 'GET', path: '/allocations/matches/request-1', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
+    { method: 'GET', path: '/resource-requests/request-1/shortlist', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
+    { method: 'POST', path: '/resource-requests/request-1/shortlist', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { employeeId: 'employee-1' } },
+    { method: 'PATCH', path: '/resource-requests/request-1/shortlist/employee-1', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { notes: 'Strong match' } },
+    { method: 'DELETE', path: '/resource-requests/request-1/shortlist/employee-1', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
     { method: 'POST', path: '/allocations', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: {} },
+    { method: 'PATCH', path: '/allocations/allocation-1/status', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: { status: 'CONFIRMED' } },
     { method: 'PUT', path: '/allocations/allocation-1', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: {} },
     { method: 'GET', path: '/analytics/workforce', allowed: ['ADMIN', 'RESOURCE_MANAGER'] },
     { method: 'GET', path: '/analytics/employee', allowed: ['ADMIN', 'EMPLOYEE'] },
@@ -361,7 +410,11 @@ describe('RBAC HTTP authorization', () => {
         ]),
       ),
     };
-    (app.get(AuthService).getPrincipal as jest.Mock).mockResolvedValue(principal);
+    (
+      app.get(AuthService).getPrincipal as jest.Mock<
+        (userId: string) => Promise<AuthenticatedUser>
+      >
+    ).mockResolvedValue(principal);
     const token = await jwtService.signAsync(
       { sub: principal.id, email: principal.email, type: 'access' },
       { secret: process.env.JWT_ACCESS_SECRET, expiresIn: 900 },

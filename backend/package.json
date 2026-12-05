@@ -8,8 +8,11 @@
     "start": "node dist/main.js",
     "dev": "npx nest start --watch",
     "build": "nest build",
-    "test": "jest",
+    "test": "jest && npm run test:openapi",
+    "test:unit": "jest",
+    "test:openapi": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.config.cjs --runInBand",
     "test:rbac": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.rbac.config.cjs --runInBand",
+    "test:security": "npm run build && node --test test/auth-security.test.cjs",
     "auth:bootstrap-admin": "node scripts/bootstrap-admin.js"
   },
   "jest": {
@@ -22,8 +25,13 @@
     "testRegex": ".*\\.spec\\.ts$",
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "<rootDir>/auth/rbac.authorization.spec.ts"
+      "<rootDir>/auth/rbac.authorization.spec.ts",
+      "<rootDir>/swagger/openapi-documentation.spec.ts",
+      "<rootDir>/swagger/zz-dump-openapi.spec.ts"
     ],
+    "moduleNameMapper": {
+      "^@nestjs/swagger$": "<rootDir>/../test/jest/nestjs-swagger-stub.cjs"
+    },
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },
@@ -40,13 +48,23 @@
   "author": "YUKTARA Team",
   "license": "MIT",
   "engines": {
-    "node": ">=22.22.3"
+    "node": ">=22.22.3 <23"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "effect": "3.22.6",
+    "uuid": "11.1.1",
+    "glob": "14.0.6",
+    "minimatch": "11.0.10",
+    "test-exclude": "8.0.0"
   },
   "dependencies": {
     "@nestjs/cli": "^12.0.15",
     "@nestjs/core": "^12.6.0",
     "@nestjs/jwt": "^12.0.5",
     "@nestjs/platform-express": "^12.0.0",
+    "@nestjs/swagger": "^12.1.3",
+    "@nestjs/throttler": "^6.8.0",
     "@prisma/adapter-pg": "^7",
     "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
@@ -55,6 +73,7 @@
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.4.2",
     "exceljs": "^4.4.0",
+    "helmet": "^8.3.0",
     "pg": "^8",
     "prisma": "^7.10.1",
     "reflect-metadata": "^0.2.2"

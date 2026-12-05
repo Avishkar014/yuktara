@@ -34,6 +34,28 @@ import { BulkImportService } from './bulk-import/bulk-import.service';
 import { BulkImportOptionsDto } from './bulk-import/bulk-import.dto';
 import { UploadedFile as BulkUploadedFile } from './bulk-import/file-parser';
 import { MAX_FILE_BYTES } from './bulk-import/bulk-import.schema';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { ApiErrorResponses, ApiUuidParam } from '../swagger/api-docs.helpers';
+import { BEARER_AUTH_SCHEME } from '../swagger/openapi.config';
+import {
+  BulkImportReportResponseDto,
+  BulkImportValidationResponseDto,
+  CertificationResponseDto,
+  EmployeeListResponseDto,
+  EmployeeProfileCompletenessResponseDto,
+  EmployeeProfileResponseDto,
+  EmployeeResponseDto,
+  EmployeeSelfProfileResponseDto,
+  EmployeeSkillResponseDto,
+} from './employee-response.dto';
 
 const BULK_IMPORT_FILE_NAME = /\.(csv|xlsx)$/i;
 
@@ -60,6 +82,8 @@ const bulkImportUpload = FileInterceptor('file', {
   fileFilter: bulkImportFileFilter,
 });
 
+@ApiTags('Employees')
+@ApiBearerAuth(BEARER_AUTH_SCHEME)
 @Controller('employees')
 export class EmployeesController {
   constructor(
@@ -70,6 +94,27 @@ export class EmployeesController {
   @RequirePermissions('employees.manage')
   @Post('bulk-import/preview')
   @UseInterceptors(bulkImportUpload)
+  @ApiTags('Bulk Import')
+  @ApiOperation({
+    summary: 'Validate a bulk-import file without writing (requires employees.manage)',
+    description: 'Multipart upload of a .csv/.xlsx file; returns per-row validation results only.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary', description: 'CSV or XLSX file' },
+        allowExisting: { type: 'boolean', description: 'Allow extending existing employees' },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Validation report; nothing is persisted.',
+    type: BulkImportValidationResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403])
   async previewBulkImport(
     @UploadedFile() file: BulkUploadedFile | undefined,
     @Body() options: BulkImportOptionsDto,
@@ -81,6 +126,22 @@ export class EmployeesController {
   @RequirePermissions('employees.manage')
   @Post('bulk-import/process')
   @UseInterceptors(bulkImportUpload)
+  @ApiTags('Bulk Import')
+  @ApiOperation({
+    summary: 'Process a previously validated bulk import (requires employees.manage)',
+    description: 'Reparses and revalidates the upload server-side before any write.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiQuery({ name: 'reportFormat', required: false, enum: ['csv'], description: 'Return a CSV report download' })
+  @ApiResponse({
+    status: 200,
+    description: 'Import report (JSON, or CSV when reportFormat=csv).',
+    content: {
+      'application/json': { schema: { $ref: '#/components/schemas/BulkImportReportResponseDto' } },
+      'text/csv': { schema: { type: 'string' } },
+    },
+  })
+  @ApiErrorResponses([400, 401, 403, 500])
   async processBulkImport(
     @UploadedFile() file: BulkUploadedFile | undefined,
     @Body() options: BulkImportOptionsDto,
@@ -128,6 +189,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Get('bulk-import/template')
+  @ApiTags('Bulk Import')
+  @ApiOperation({ summary: 'Download the bulk-import CSV template (requires employees.manage)' })
+  @ApiResponse({
+    status: 200,
+    description: 'CSV template file download.',
+    content: { 'text/csv': { schema: { type: 'string' } } },
+  })
+  @ApiErrorResponses()
   downloadBulkImportTemplate(
     @Res({ passthrough: true })
     response?: { setHeader(name: string, value: string): void },
@@ -148,12 +217,27 @@ export class EmployeesController {
 
   @RequirePermissions('employees.read.own')
   @Get('me')
+  @ApiOperation({ summary: 'Get the caller\'s own employee profile' })
+  @ApiResponse({
+    status: 200,
+    description: 'Own profile.',
+    type: EmployeeProfileResponseDto,
+  })
+  @ApiErrorResponses([401, 404])
   async getMyProfile(@CurrentUser() user: AuthenticatedUser) {
     return this.employeesService.getOwnProfile(user);
   }
 
   @RequirePermissions('employees.update.own')
   @Patch('me')
+  @ApiOperation({ summary: 'Update the caller\'s own profile (self-service)' })
+  @ApiBody({ type: SelfServiceEmployeeDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated own profile.',
+    type: EmployeeSelfProfileResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 404])
   async updateMyProfile(
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: SelfServiceEmployeeDto,
@@ -163,12 +247,27 @@ export class EmployeesController {
 
   @RequirePermissions('employees.read.own')
   @Get('me/profile-completeness')
+  @ApiOperation({ summary: 'Profile completeness score for the caller' })
+  @ApiResponse({
+    status: 200,
+    description: 'Completeness percentage and missing fields.',
+    type: EmployeeProfileCompletenessResponseDto,
+  })
+  @ApiErrorResponses([401, 404])
   async getMyProfileCompleteness(@CurrentUser() user: AuthenticatedUser) {
     return this.employeesService.getOwnProfileCompleteness(user);
   }
 
   @RequirePermissions('employees.update.own')
   @Post('me/skills')
+  @ApiOperation({ summary: 'Add a skill to the caller\'s own profile' })
+  @ApiBody({ type: AddSkillDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The added skill.',
+    type: EmployeeSkillResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 404, 409])
   async addMySkill(
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: AddSkillDto,
@@ -178,6 +277,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.update.own')
   @Put('me/skills/:skillId/proficiency')
+  @ApiOperation({ summary: 'Update proficiency of an own skill' })
+  @ApiUuidParam('skillId', 'Skill UUID')
+  @ApiBody({ type: UpdateSkillProficiencyDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated skill proficiency.',
+    type: EmployeeSkillResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 404])
   async updateMySkillProficiency(
     @CurrentUser() user: AuthenticatedUser,
     @Param('skillId') skillId: string,
@@ -188,6 +296,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.update.own')
   @Delete('me/skills/:skillId')
+  @ApiOperation({ summary: 'Remove a skill from the caller\'s own profile' })
+  @ApiUuidParam('skillId', 'Skill UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The skill was removed. No response body is returned.',
+    content: {},
+  })
+  @ApiErrorResponses([401, 404])
   async removeMySkill(
     @CurrentUser() user: AuthenticatedUser,
     @Param('skillId') skillId: string,
@@ -197,6 +313,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.update.own')
   @Post('me/certifications')
+  @ApiOperation({ summary: 'Add a certification to the caller\'s own profile' })
+  @ApiBody({ type: AddCertificationDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The added certification.',
+    type: CertificationResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 404, 409])
   async addMyCertification(
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: AddCertificationDto,
@@ -206,6 +330,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.update.own')
   @Put('me/certifications/:certId')
+  @ApiOperation({ summary: 'Update an own certification' })
+  @ApiUuidParam('certId', 'Certification UUID')
+  @ApiBody({ type: UpdateCertificationDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated certification.',
+    type: CertificationResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 404])
   async updateMyCertification(
     @CurrentUser() user: AuthenticatedUser,
     @Param('certId') certId: string,
@@ -216,6 +349,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.update.own')
   @Delete('me/certifications/:certId')
+  @ApiOperation({ summary: 'Remove an own certification' })
+  @ApiUuidParam('certId', 'Certification UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The certification was removed. No response body is returned.',
+    content: {},
+  })
+  @ApiErrorResponses([401, 404])
   async removeMyCertification(
     @CurrentUser() user: AuthenticatedUser,
     @Param('certId') certId: string,
@@ -225,6 +366,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Post()
+  @ApiOperation({ summary: 'Create an employee (requires employees.manage)' })
+  @ApiBody({ type: CreateEmployeeDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The created employee.',
+    type: EmployeeResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 409])
   async createEmployee(
     @Body() body: CreateEmployeeDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -234,6 +383,17 @@ export class EmployeesController {
 
   @RequirePermissions('employees.read.all', 'employees.read.own')
   @Get()
+  @ApiOperation({ summary: 'List employees (paginated, searchable)' })
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 } })
+  @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, default: 10 } })
+  @ApiQuery({ name: 'search', required: false, description: 'Free-text search' })
+  @ApiQuery({ name: 'status', required: false, enum: ['ACTIVE', 'INACTIVE'] })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated employees.',
+    type: EmployeeListResponseDto,
+  })
+  @ApiErrorResponses()
   async listEmployees(
     @CurrentUser() user: AuthenticatedUser,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
@@ -259,6 +419,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.read.all', 'employees.read.own')
   @Get(':id')
+  @ApiOperation({ summary: 'Get an employee by id' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The employee profile.',
+    type: EmployeeProfileResponseDto,
+  })
+  @ApiErrorResponses()
   async getEmployeeById(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -268,6 +436,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.read.all', 'employees.read.own')
   @Get(':id/profile-completeness')
+  @ApiOperation({ summary: 'Profile completeness for an employee' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'Completeness percentage and missing fields.',
+    type: EmployeeProfileCompletenessResponseDto,
+  })
+  @ApiErrorResponses()
   async getEmployeeProfileCompleteness(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -280,6 +456,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Post(':id/activate')
+  @ApiOperation({ summary: 'Activate an employee (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The activated employee.',
+    type: EmployeeResponseDto,
+  })
+  @ApiErrorResponses()
   async activateEmployee(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -289,6 +473,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Put(':id')
+  @ApiOperation({ summary: 'Update an employee (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiBody({ type: UpdateEmployeeDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated employee.',
+    type: EmployeeResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404])
   async updateEmployee(
     @Param('id') id: string,
     @Body() body: UpdateEmployeeDto,
@@ -299,6 +492,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Delete(':id')
+  @ApiOperation({ summary: 'Soft-delete an employee (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The soft-deleted employee.',
+    type: EmployeeResponseDto,
+  })
+  @ApiErrorResponses()
   async softDeleteEmployee(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -308,6 +509,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Post(':id/skills')
+  @ApiOperation({ summary: 'Add a skill to an employee (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiBody({ type: AddSkillDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The added skill.',
+    type: EmployeeSkillResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404, 409])
   async addEmployeeSkill(
     @Param('id') employeeId: string,
     @Body() body: AddSkillDto,
@@ -318,6 +528,16 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Put(':id/skills/:skillId/proficiency')
+  @ApiOperation({ summary: 'Update an employee skill proficiency (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiUuidParam('skillId', 'Skill UUID')
+  @ApiBody({ type: UpdateSkillProficiencyDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated proficiency.',
+    type: EmployeeSkillResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404])
   async updateEmployeeSkillProficiency(
     @Param('id') employeeId: string,
     @Param('skillId') skillId: string,
@@ -334,6 +554,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Delete(':id/skills/:skillId')
+  @ApiOperation({ summary: 'Remove an employee skill (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiUuidParam('skillId', 'Skill UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The skill was removed. No response body is returned.',
+    content: {},
+  })
+  @ApiErrorResponses([401, 403, 404])
   async removeEmployeeSkill(
     @Param('id') employeeId: string,
     @Param('skillId') skillId: string,
@@ -344,6 +573,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Post(':id/certifications')
+  @ApiOperation({ summary: 'Add a certification to an employee (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiBody({ type: AddCertificationDto })
+  @ApiResponse({
+    status: 201,
+    description: 'The added certification.',
+    type: CertificationResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404, 409])
   async addCertification(
     @Param('id') employeeId: string,
     @Body() body: AddCertificationDto,
@@ -354,6 +592,16 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Put(':id/certifications/:certId')
+  @ApiOperation({ summary: 'Update an employee certification (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiUuidParam('certId', 'Certification UUID')
+  @ApiBody({ type: UpdateCertificationDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated certification.',
+    type: CertificationResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404])
   async updateCertification(
     @Param('id') employeeId: string,
     @Param('certId') certId: string,
@@ -370,6 +618,14 @@ export class EmployeesController {
 
   @RequirePermissions('employees.read.all', 'employees.read.own')
   @Get(':id/certifications')
+  @ApiOperation({ summary: 'List certifications of an employee' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'Certifications list.',
+    type: [CertificationResponseDto],
+  })
+  @ApiErrorResponses()
   async listEmployeeCertifications(
     @Param('id') employeeId: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -382,6 +638,15 @@ export class EmployeesController {
 
   @RequirePermissions('employees.manage')
   @Delete(':id/certifications/:certId')
+  @ApiOperation({ summary: 'Remove an employee certification (requires employees.manage)' })
+  @ApiUuidParam('id', 'Employee UUID')
+  @ApiUuidParam('certId', 'Certification UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'The certification was removed. No response body is returned.',
+    content: {},
+  })
+  @ApiErrorResponses([401, 403, 404])
   async removeCertification(
     @Param('id') employeeId: string,
     @Param('certId') certId: string,

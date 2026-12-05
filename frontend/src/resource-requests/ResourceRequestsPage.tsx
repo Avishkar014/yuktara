@@ -35,10 +35,12 @@ import type {
   ProjectReference,
   RequestStatus,
   ResourceRequest,
+  ResourceRequestCreateStatus,
   ResourceRequestFormData,
   ResourceRequestSkill,
   Shift,
   SkillCatalogEntry,
+  UpdateResourceRequestPayload,
   WorkMode,
 } from "../api/apiClient";
 import { useAuth } from "../auth/AuthProvider";
@@ -196,7 +198,10 @@ function formFromRequest(request: ResourceRequest): RequestFormState {
   };
 }
 
-function toFormPayload(form: RequestFormState, status: RequestStatus): ResourceRequestFormData {
+function toFormPayload(
+  form: RequestFormState,
+  status: ResourceRequestCreateStatus,
+): ResourceRequestFormData {
   return {
     title: form.title.trim(),
     description: form.description.trim() || undefined,
@@ -401,7 +406,7 @@ export function ResourceRequestsPage() {
   const saveForm = async (submit: boolean) => {
     setFormApiError("");
     setFormErrors({});
-    const status: RequestStatus = submit ? "SUBMITTED" : "DRAFT";
+      const status: ResourceRequestCreateStatus = submit ? "SUBMITTED" : "DRAFT";
     const payload = toFormPayload(form, status);
     const errors = validationErrors(payload, submit);
     if (Object.keys(errors).length) {
@@ -424,7 +429,7 @@ export function ResourceRequestsPage() {
           ? selected
           : undefined;
       if (!current) throw new Error("The request could not be loaded for editing.");
-      const baseData: Partial<ResourceRequestFormData> = {
+      const baseData: UpdateResourceRequestPayload = {
         title: payload.title,
         description: payload.description,
         headcount: payload.headcount,

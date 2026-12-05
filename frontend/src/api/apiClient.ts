@@ -75,6 +75,8 @@ export type RequestStatus =
   | "CANCELLED"
   | "EXPIRED";
 
+export type ResourceRequestCreateStatus = "DRAFT" | "SUBMITTED";
+
 // -----------------------------------------------------------------------------
 // Employee types
 // -----------------------------------------------------------------------------
@@ -396,12 +398,12 @@ export interface ResourceRequest {
   dateRangeStart: string;
   dateRangeEnd?: string | null;
   workMode: WorkMode;
-  shift: Shift;
+  shift?: Shift | null;
   location?: string | null;
   priority: number;
   billingStatus?: string;
   businessJustification?: string;
-  expectedFulfillmentDate?: string;
+  expectedFulfillmentDate?: string | null;
   status: RequestStatus;
   createdAt: string;
   project?: {
@@ -414,6 +416,32 @@ export interface ResourceRequest {
   resourceRequestSkills?: ResourceRequestSkill[];
   experienceRange?: string | null;
   mandatoryCertificationName?: string | null;
+}
+
+export interface ResourceRequestShortlistEntry {
+  id: string;
+  resourceRequestId: string;
+  employeeId: string;
+  shortlistedById: string;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  employee: {
+    id: string;
+    employeeNumber: string;
+    firstName: string;
+    lastName: string;
+    title?: string | null;
+    workMode: WorkMode;
+    shift?: Shift | null;
+    location?: string | null;
+    availabilityPercentage: number;
+  };
+  shortlistedBy: {
+    id: string;
+    displayName: string;
+    email: string;
+  };
 }
 
 export interface ResourceRequestFormData {
@@ -433,7 +461,7 @@ export interface ResourceRequestFormData {
   expectedFulfillmentDate?: string;
   mandatoryCertificationName?: string;
   experienceRange?: string;
-  status: RequestStatus;
+  status: ResourceRequestCreateStatus;
   mandatorySkills?: {
     skillId: string;
     minimumProficiency: number;
@@ -447,13 +475,26 @@ export interface ResourceRequestFormData {
 export interface ResourceRequestListParams {
   page?: number;
   limit?: number;
-  search?: string;
   status?: string;
   projectId?: string;
-  workMode?: string;
-  shift?: string;
+}
+
+export interface UpdateResourceRequestPayload {
+  title?: string;
+  description?: string;
+  headcount?: number;
+  allocationPercentage?: number;
+  dateRangeStart?: string;
+  dateRangeEnd?: string;
+  experienceRange?: string;
+  mandatoryCertificationName?: string;
+  workMode?: WorkMode;
+  shift?: Shift;
+  location?: string;
   priority?: number;
   billingStatus?: string;
+  businessJustification?: string;
+  expectedFulfillmentDate?: string;
 }
 
 export interface ResourceRequestListResponse {
@@ -572,17 +613,17 @@ export interface AllocationListResponse {
 export interface CreateAllocationPayload {
   employeeId: string;
   projectId: string;
-  resourceRequestId?: string;
+  resourceRequestId: string;
   allocationPercentage: number;
   startDate: string;
-  endDate?: string;
+  endDate: string;
   notes?: string;
 }
 
 export interface UpdateAllocationPayload {
   allocationPercentage?: number;
   startDate?: string;
-  endDate?: string | null;
+  endDate?: string;
   notes?: string;
   reason?: string;
 }
@@ -754,7 +795,7 @@ export const resourceRequestApi = {
 
   updateResourceRequest: (
     id: string,
-    data: Partial<ResourceRequestFormData>
+    data: UpdateResourceRequestPayload
   ) =>
     apiClient.put<ResourceRequest>(
       `/resource-requests/${id}`,
@@ -820,18 +861,50 @@ export const resourceRequestApi = {
     apiClient.get<ApprovalHistoryEntry[]>(`/resource-requests/${requestId}/approvals`),
 
   updateStatus: (requestId: string, payload: UpdateRequestStatusPayload) =>
-    apiClient.patch(
+    apiClient.patch<ResourceRequest>(
       `/resource-requests/${requestId}/status`,
       payload
+    ),
+
+  listShortlist: (requestId: string) =>
+    apiClient.get<ResourceRequestShortlistEntry[]>(
+      `/resource-requests/${requestId}/shortlist`
+    ),
+
+  addShortlistCandidate: (
+    requestId: string,
+    payload: { employeeId: string; notes?: string }
+  ) =>
+    apiClient.post<ResourceRequestShortlistEntry>(
+      `/resource-requests/${requestId}/shortlist`,
+      payload
+    ),
+
+  updateShortlistNotes: (
+    requestId: string,
+    employeeId: string,
+    notes?: string
+  ) =>
+    apiClient.patch<ResourceRequestShortlistEntry>(
+      `/resource-requests/${requestId}/shortlist/${employeeId}`,
+      { notes }
+    ),
+
+  removeShortlistCandidate: (requestId: string, employeeId: string) =>
+    apiClient.delete<{ success: boolean }>(
+      `/resource-requests/${requestId}/shortlist/${employeeId}`
     ),
 };
 
 export interface ProjectReference {
   id: string;
   name: string;
+  /** Backend returns the project id when the persisted code is empty. */
   code: string;
+  /** Backend returns "Internal" when the persisted customer is empty. */
   customer: string;
-  description?: string;
+  /** Backend returns "No description provided." when the persisted value is empty. */
+  description: string;
   status: string;
   startDate?: string | null;
   endDate?: string | null;

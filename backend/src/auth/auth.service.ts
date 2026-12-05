@@ -12,6 +12,12 @@ import { createHash, randomBytes } from 'crypto';
 import { buildAuditRecord } from '../audit/audit-record';
 import { RequestContext } from '../common/request-context';
 
+// A valid bcrypt hash for a non-account sentinel. Comparing against it keeps
+// the password-verification path similar when the submitted account does not
+// exist, reducing account-enumeration timing differences.
+const DUMMY_PASSWORD_HASH =
+  '$2b$12$Me0ZLuk4IhVoqrYdov9vFO.B30MQYf3Yxk15HZJJsWDgMnz0n.z2u';
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -38,12 +44,11 @@ export class AuthService {
       },
     });
 
-    if (!user || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Invalid email or password');
-    }
-
-    const passwordMatches = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!passwordMatches) {
+    const passwordMatches = await bcrypt.compare(
+      dto.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || user.status !== 'ACTIVE' || !passwordMatches) {
       throw new UnauthorizedException('Invalid email or password');
     }
 

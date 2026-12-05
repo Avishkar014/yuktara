@@ -137,6 +137,28 @@ describe("App route authorization", () => {
   });
 
   it.each([
+    ["project", "Project Manager"],
+    ["learning", "Learning and Development"],
+  ])("allows a read-all role to open an employee profile", (role, label) => {
+    authState.user = {
+      id: `${role}-1`,
+      email: `${role}@example.test`,
+      displayName: label,
+      employeeId: role === "learning" ? "learning-1" : null,
+      roles: [
+        role === "project" ? "PROJECT_MANAGER" : "LEARNING_AND_DEVELOPMENT",
+      ],
+      permissions: ["employees.read.all"],
+    };
+    window.history.pushState({}, "", "/employees/employee-1");
+
+    render(<App />);
+
+    expect(screen.getByText("Employee profile page")).toBeInTheDocument();
+    expect(screen.queryByText(/403.*Access denied/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
     ["/resource-requests", "employee", "Resource requests page"],
     ["/employee-directory", "learning", "Employee directory page"],
     ["/skills-repository", "employee", "Skills repository page"],
@@ -177,7 +199,11 @@ describe("App route authorization", () => {
         displayName: "Project Manager",
         employeeId: null,
         roles: ["PROJECT_MANAGER"],
-        permissions: ["projects.read", "projects.manage"],
+        permissions: [
+          "employees.read.all",
+          "projects.read",
+          "projects.manage",
+        ],
       },
       resource: {
         id: "resource-1",
@@ -186,6 +212,7 @@ describe("App route authorization", () => {
         employeeId: null,
         roles: ["RESOURCE_MANAGER"],
         permissions: [
+          "employees.read.all",
           "employees.manage",
           "analytics.read",
           "allocations.manage",
@@ -200,6 +227,7 @@ describe("App route authorization", () => {
         permissions: [
           "users.manage",
           "audit.read",
+          "employees.read.all",
           "employees.manage",
           "projects.read",
           "requests.read",

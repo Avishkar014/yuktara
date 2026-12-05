@@ -23,6 +23,15 @@ const approver: AuthenticatedUser = {
   permissions: ['requests.approve', 'requests.manage'],
 };
 
+const projectManager: AuthenticatedUser = {
+  id: 'pm-1',
+  email: 'pm@example.test',
+  displayName: 'Project Manager',
+  employeeId: null,
+  roles: ['PROJECT_MANAGER'],
+  permissions: ['requests.manage'],
+};
+
 describe('ResourceRequestService audit trail', () => {
   let prisma: any;
   let service: ResourceRequestService;
@@ -116,6 +125,58 @@ describe('ResourceRequestService audit trail', () => {
     );
   });
 
+  it('does not allow a Project Manager to approve a request', async () => {
+    await expect(
+      service.updateResourceRequestStatus(
+        'request-1',
+        { status: 'APPROVED' } as any,
+        projectManager,
+      ),
+    ).rejects.toThrow('Permission "requests.approve" is required');
+
+    expect(prisma.resourceRequest.updateMany).not.toHaveBeenCalled();
+    expect(prisma.approvalHistory.create).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a Project Manager to reject a request', async () => {
+    await expect(
+      service.updateResourceRequestStatus(
+        'request-1',
+        {
+          status: 'REJECTED',
+          rejectionReason: 'Scope needs clarification before staffing',
+        } as any,
+        projectManager,
+      ),
+    ).rejects.toThrow('Permission "requests.approve" is required');
+
+    expect(prisma.resourceRequest.updateMany).not.toHaveBeenCalled();
+    expect(prisma.approvalHistory.create).not.toHaveBeenCalled();
+  });
+
+  it('preserves Project Manager submission and cancellation permissions', async () => {
+    prisma.resourceRequest.findUnique
+      .mockResolvedValueOnce({ ...existingRequest, status: 'DRAFT' })
+      .mockResolvedValueOnce({ ...existingRequest, status: 'SUBMITTED' });
+    await service.updateResourceRequestStatus(
+      'request-1',
+      { status: 'SUBMITTED' } as any,
+      projectManager,
+    );
+
+    prisma.resourceRequest.findUnique
+      .mockResolvedValueOnce(existingRequest)
+      .mockResolvedValueOnce({ ...existingRequest, status: 'CANCELLED' });
+    await service.updateResourceRequestStatus(
+      'request-1',
+      { status: 'CANCELLED' } as any,
+      projectManager,
+    );
+
+    expect(prisma.resourceRequest.updateMany).toHaveBeenCalledTimes(2);
+    expect(prisma.approvalHistory.create).toHaveBeenCalledTimes(2);
+  });
+
   it('does not write an approval audit when the transition fails', async () => {
     prisma.resourceRequest.updateMany.mockResolvedValue({ count: 0 });
 
@@ -127,6 +188,20 @@ describe('ResourceRequestService audit trail', () => {
       ),
     ).rejects.toThrow('status changed');
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(prisma.approvalHistory.create).not.toHaveBeenCalled();
+  });
+
+  it('does not allow fulfillment to be set manually', async () => {
+    await expect(
+      service.updateResourceRequestStatus(
+        'request-1',
+        { status: 'FULFILLED' } as any,
+        approver,
+      ),
+    ).rejects.toThrow(
+      'Request fulfillment is managed automatically from confirmed allocations',
+    );
+    expect(prisma.resourceRequest.updateMany).not.toHaveBeenCalled();
     expect(prisma.approvalHistory.create).not.toHaveBeenCalled();
   });
 

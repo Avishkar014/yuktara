@@ -28,7 +28,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           # Must satisfy the "engines" field in backend/package.json.
-          node-version: 22
+          node-version: 22.22.3
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -46,7 +46,13 @@ jobs:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
 
       - name: Run unit tests
-        run: npm test -- --ci
+        run: npm run test:unit -- --ci
+
+      # The OpenAPI integration suite boots the real application to compare
+      # the generated document with the registered routes. It runs as an ESM
+      # suite because NestJS 12 and @nestjs/swagger 12 are ES modules.
+      - name: Run OpenAPI integration tests
+        run: npm run test:openapi
 
   backend-rbac:
     name: Backend RBAC authorization tests
@@ -61,7 +67,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.22.3
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -92,7 +98,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.22.3
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -101,3 +107,87 @@ jobs:
 
       - name: Run Vitest tests
         run: npm test -- --run
+
+  backend-security:
+    name: Backend security tests (Phase 10)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Must satisfy the "engines" field in backend/package.json.
+          node-version: 22.22.3
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Same non-secret placeholder pattern as the other backend jobs:
+      # prisma.config.ts resolves DATABASE_URL at config-load time and never
+      # dials it during generation.
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
+      # "npm run test:security" = "npm run build && node --test
+      # test/auth-security.test.cjs": rate limits, failed-login progressive
+      # throttling, refresh-token rotation, Helmet security headers, and
+      # no account enumeration.
+      - name: Run security tests
+        run: npm run test:security
+
+  prisma-validate:
+    name: Prisma schema validation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Reads the schema only; the placeholder DATABASE_URL satisfies the
+      # config-load lookup and is never dialed.
+      - name: Validate Prisma schema
+        run: npx prisma validate
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
+  dependency-audit:
+    name: Dependency vulnerability audit (high+)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+
+      # npm audit evaluates the lockfiles only; no install, no database.
+      - name: Backend npm audit (high and above)
+        run: npm audit --audit-level=high
+        working-directory: backend
+
+      - name: Frontend npm audit (high and above)
+        run: npm audit --audit-level=high
+        working-directory: frontend
