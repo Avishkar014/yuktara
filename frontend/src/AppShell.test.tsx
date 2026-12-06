@@ -24,6 +24,8 @@ vi.mock("@mui/icons-material", () => {
     UploadFile: Icon,
     AccountCircle: Icon,
     Payments: Icon,
+    Menu: Icon,
+    Close: Icon,
   };
 });
 

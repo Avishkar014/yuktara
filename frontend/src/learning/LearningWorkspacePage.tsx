@@ -33,6 +33,7 @@ import {
   type SkillGap,
   type SkillGapSeverity,
 } from "../api/apiClient";
+import { PageHeader } from "../components/enterprise/PageHeader";
 
 const severityColor: Record<
   SkillGapSeverity,
@@ -194,17 +195,13 @@ export const LearningWorkspacePage = () => {
   };
 
   return (
-    <Container maxWidth="xl" sx={{ py: 3 }}>
+    <Container maxWidth="xl" sx={{ py: { xs: 1, md: 2 } }}>
       <Stack spacing={2.5}>
-        <Box>
-          <Typography variant="h5" sx={{ fontWeight: 800 }}>
-            Learning & Development Workspace
-          </Typography>
-          <Typography color="text.secondary">
-            Analyze employee skill gaps, assign learning activities, and track
-            recommendation progress.
-          </Typography>
-        </Box>
+        <PageHeader
+          eyebrow="Capability development"
+          title="Learning & Development Workspace"
+          description="Analyze employee skill gaps, assign learning activities, and track recommendation progress against active workforce demand."
+        />
 
         <Paper sx={{ p: 3 }}>
           <Grid container spacing={2} sx={{ alignItems: "center" }}>

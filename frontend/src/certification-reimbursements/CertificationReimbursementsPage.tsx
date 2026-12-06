@@ -30,6 +30,7 @@ import {
   type CertificationReimbursementFormData,
   type CertificationReimbursementStatus,
 } from "../api/apiClient";
+import { PageHeader } from "../components/enterprise/PageHeader";
 
 const statuses: CertificationReimbursementStatus[] = [
   "DRAFT",
@@ -395,18 +396,17 @@ export const CertificationReimbursementsPage = ({
   );
 
   return (
-    <Container maxWidth="xl" sx={{ py: 3, pb: 6 }}>
+    <Container maxWidth="xl" sx={{ py: { xs: 1, md: 2 }, pb: 6 }}>
       <Stack spacing={2.5}>
-        <Box>
-          <Typography variant="h5" sx={{ fontWeight: 900 }}>
-            {reviewMode ? "Certification Reimbursement Reviews" : "My Certification Reimbursements"}
-          </Typography>
-          <Typography color="text.secondary">
-            {reviewMode
+        <PageHeader
+          eyebrow={reviewMode ? "Learning governance" : "Employee expenses"}
+          title={reviewMode ? "Certification Reimbursement Reviews" : "My Certification Reimbursements"}
+          description={
+            reviewMode
               ? "Review employee certification-cost requests, record decisions, and track approved payments."
-              : "Submit certification-cost requests and track review and payment status."}
-          </Typography>
-        </Box>
+              : "Submit certification-cost requests and track review and payment status."
+          }
+        />
 
         {success && <Alert severity="success" onClose={() => setSuccess("")}>{success}</Alert>}
         {query.isError && (

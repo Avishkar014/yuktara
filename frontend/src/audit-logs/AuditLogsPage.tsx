@@ -26,6 +26,8 @@ import { useMemo, useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { useAuditLogs } from "../queries/useAuditLogs";
 import type { AuditEvent, AuditListParams } from "../api/apiClient";
+import { FilterPanel } from "../components/enterprise/FilterPanel";
+import { PageHeader } from "../components/enterprise/PageHeader";
 
 const ENTITY_TYPES = [
   "EMPLOYEE",
@@ -174,36 +176,25 @@ export const AuditLogsPage = () => {
   const total = query.data?.total ?? 0;
 
   return (
-    <Container maxWidth="xl" sx={{ py: 1 }}>
-      <Stack
-        direction={{ xs: "column", md: "row" }}
-        spacing={2}
-        sx={{
-          mb: 3,
-          justifyContent: "space-between",
-          alignItems: { xs: "stretch", md: "center" },
-        }}
-      >
-        <Box>
-          <Typography variant="h4" sx={{ fontWeight: 900 }}>
-            Audit Logs
-          </Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-            Immutable, append-only history of business and administrative
-            actions with actor, timestamp, and request correlation.
-          </Typography>
-        </Box>
-        <Button
-          variant="outlined"
-          startIcon={<RefreshOutlined />}
-          onClick={() => void query.refetch()}
-          disabled={query.isFetching || invalidRange}
-        >
-          Refresh
-        </Button>
-      </Stack>
+    <Container maxWidth="xl" sx={{ py: { xs: 1, md: 2 } }}>
+      <PageHeader
+        eyebrow="Governance & compliance"
+        title="Audit Logs"
+        description="Immutable, append-only history of business and administrative actions with actor, timestamp, and request correlation."
+        actions={
+          <Button
+            variant="outlined"
+            startIcon={<RefreshOutlined />}
+            onClick={() => void query.refetch()}
+            disabled={query.isFetching || invalidRange}
+          >
+            Refresh
+          </Button>
+        }
+      />
 
-      <Grid container spacing={1.5} sx={{ mb: 2 }}>
+      <FilterPanel>
+      <Grid container spacing={1.5}>
         <Grid size={{ xs: 12, sm: 6, md: 2 }}>
           <TextField
             select
@@ -305,6 +296,7 @@ export const AuditLogsPage = () => {
           />
         </Grid>
       </Grid>
+      </FilterPanel>
 
       {invalidRange && (
         <Alert severity="error" sx={{ mb: 2 }}>

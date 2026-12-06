@@ -2,8 +2,8 @@
 -- resource-request domain requirements. No existing rows are modified.
 
 CREATE TABLE "EmployeeDomainExperience" (
-    "id" UUID NOT NULL,
-    "employeeId" UUID NOT NULL,
+    "id" TEXT NOT NULL,
+    "employeeId" TEXT NOT NULL,
     "domain" TEXT NOT NULL,
     "yearsOfExperience" INTEGER NOT NULL,
     "evidenceProjectReference" TEXT,
@@ -13,8 +13,8 @@ CREATE TABLE "EmployeeDomainExperience" (
 );
 
 CREATE TABLE "EmployeePreference" (
-    "id" UUID NOT NULL,
-    "employeeId" UUID NOT NULL,
+    "id" TEXT NOT NULL,
+    "employeeId" TEXT NOT NULL,
     "preferredLocations" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "preferredWorkModes" "WorkMode"[] DEFAULT ARRAY[]::"WorkMode"[],
     "preferredDomains" TEXT[] DEFAULT ARRAY[]::TEXT[],

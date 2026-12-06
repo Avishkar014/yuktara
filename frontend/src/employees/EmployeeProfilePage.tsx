@@ -38,6 +38,8 @@ import {
 import { EmployeeDocumentsSection } from "./EmployeeDocumentsSection";
 import { LearningRecommendationsSection } from "../learning/LearningRecommendationsSection";
 import { calculateProfileCompleteness } from "./profileCompleteness";
+import { PageHeader } from "../components/enterprise/PageHeader";
+import { StatusBadge } from "../components/enterprise/StatusBadge";
 
 type ProfileForm = {
   employeeNumber: string;
@@ -430,7 +432,11 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
     if (!canManage) return <Container sx={{ pt: 6 }}><Alert severity="error">Employee management permission is required.</Alert></Container>;
     return (
       <Container maxWidth="md" sx={{ py: 4 }}>
-        <Typography variant="h5" sx={{ mb: 2 }}>Create employee profile</Typography>
+        <PageHeader
+          eyebrow="People operations"
+          title="Create employee profile"
+          description="Add the core employment record. Additional skills, certifications, and matching preferences can be completed after creation."
+        />
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         <Paper sx={{ p: 3 }}>
           <ProfileFields form={form} setField={setField} admin isNew />
@@ -463,14 +469,14 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
   const writeEnabled = mayEdit && !mutateProfile.isPending && !addSkill.isPending && !addCertification.isPending;
 
   return (
-    <Container maxWidth="xl" sx={{ py: 3, pb: 6 }}>
+    <Container maxWidth="xl" sx={{ py: { xs: 1, md: 2 }, pb: 6 }}>
       <Stack spacing={2.5}>
-        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
-          <Box>
-            <Typography variant="h5">{selfService ? "My employee profile" : `${employee.firstName} ${employee.lastName}`}</Typography>
-            <Typography color="text.secondary">{employee.employeeNumber} · {employee.title || "Title not set"} · {employee.location || "Location not set"}</Typography>
-          </Box>
-          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+        <PageHeader
+          eyebrow={selfService ? "My workforce profile" : "Employee profile"}
+          title={selfService ? "My employee profile" : `${employee.firstName} ${employee.lastName}`}
+          description={`${employee.employeeNumber} · ${employee.title || "Title not set"} · ${employee.location || "Location not set"}`}
+          actions={
+            <>
             {!editing && mayEdit && <Button variant="contained" onClick={() => { setForm(toForm(employee)); setEditing(true); setError(""); setSuccess(""); }}>Edit profile</Button>}
             {canManage && !selfService && (
               <Button color={employee.status === "ACTIVE" ? "error" : "success"} variant="outlined"
@@ -482,8 +488,9 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
               </Button>
             )}
             {!selfService && <Button component={Link} to="/employee-directory" variant="outlined">Directory</Button>}
-          </Stack>
-        </Box>
+            </>
+          }
+        />
 
         {success && <Alert severity="success" onClose={() => setSuccess("")}>{success}</Alert>}
         {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
@@ -503,7 +510,12 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
                     <Info label="Availability" value={`${employee.availabilityPercentage}%`} />
                     <Info label="Hire date" value={new Date(employee.hireDate).toLocaleDateString()} />
                     <Info label="Career interests" value={employee.careerInterests || "Not provided"} />
-                    <Info label="Status" value={employee.status} />
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <Typography variant="caption" color="text.secondary">Status</Typography>
+                      <Box sx={{ mt: 0.5 }}>
+                        <StatusBadge status={employee.status} />
+                      </Box>
+                    </Grid>
                   </Grid>}
                 {editing && <Stack direction="row" spacing={1}>
                   <Button variant="contained" disabled={!writeEnabled} onClick={() => mutateProfile.mutate(form)}>Save changes</Button>

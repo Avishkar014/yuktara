@@ -1,7 +1,9 @@
 ﻿
 import { useState } from "react";
 import {
+  Alert,
   Box,
+  CircularProgress,
   Container,
   Table,
   TableBody,
@@ -9,69 +11,22 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Chip,
   TextField,
   MenuItem,
   Typography,
-  CssBaseline,
   Button,
 } from "@mui/material";
-import type { ChipProps } from "@mui/material";
+import AddRounded from "@mui/icons-material/AddRounded";
+import GroupOutlined from "@mui/icons-material/GroupOutlined";
+import SearchRounded from "@mui/icons-material/SearchRounded";
 import { useEmployeesList } from "../queries/useEmployeesList";
 import type { Employee } from "../api/apiClient";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
-
-type ChipColor = NonNullable<ChipProps["color"]>;
-
-const StatusChip = ({ status }: { status: string }) => {
-  const colorMap: Record<string, ChipColor> = {
-    ACTIVE: "success",
-    INACTIVE: "default",
-    ON_LEAVE: "warning",
-    TERMINATED: "error",
-  };
-
-  return (
-    <Chip
-      label={status}
-      color={colorMap[status] ?? "default"}
-      size="small"
-    />
-  );
-};
-
-const WorkModeChip = ({ workMode }: { workMode: string }) => {
-  const colorMap: Record<string, ChipColor> = {
-    ON_SITE: "primary",
-    REMOTE: "secondary",
-    HYBRID: "warning",
-  };
-
-  return (
-    <Chip
-      label={workMode}
-      color={colorMap[workMode] ?? "default"}
-      size="small"
-    />
-  );
-};
-
-const ShiftChip = ({ shift }: { shift: string }) => {
-  const colorMap: Record<string, ChipColor> = {
-    MORNING: "primary",
-    AFTERNOON: "secondary",
-    NIGHT: "warning",
-  };
-
-  return (
-    <Chip
-      label={shift}
-      color={colorMap[shift] ?? "default"}
-      size="small"
-    />
-  );
-};
+import { EmptyState } from "../components/enterprise/EmptyState";
+import { FilterPanel } from "../components/enterprise/FilterPanel";
+import { PageHeader } from "../components/enterprise/PageHeader";
+import { StatusBadge } from "../components/enterprise/StatusBadge";
 
 export const EmployeeDirectoryPage = () => {
   const [filterStatus, setFilterStatus] = useState("ACTIVE");
@@ -114,32 +69,39 @@ export const EmployeeDirectoryPage = () => {
   });
 
   return (
-    <Box sx={{ px: 1, pb: 4 }}>
-      <CssBaseline />
+    <Container maxWidth="xl" sx={{ py: { xs: 1, md: 2 } }}>
+      <PageHeader
+        eyebrow="People operations"
+        title="Employee Directory"
+        description="Find workforce records, availability, role attributes, and operational status from one authoritative directory."
+        actions={
+          hasPermission(["employees.manage"]) ? (
+            <Button component={Link} to="/employees/new" variant="contained" startIcon={<AddRounded />}>
+              Add employee
+            </Button>
+          ) : undefined
+        }
+      />
 
-      <Container sx={{ pt: 3, pb: 4 }}>
-        <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
-            Employee Directory
-            {hasPermission(["employees.manage"]) && <Button component={Link} to="/employees/new" variant="contained">Add employee</Button>}
+      <FilterPanel
+        summary={
+          <Box sx={{ minWidth: 180 }}>
+            <Typography variant="caption" color="text.secondary">
+              Directory results
+            </Typography>
+            <Typography variant="subtitle2" sx={{ fontWeight: 750 }}>
+              {filteredEmployees.length} of {employees.length} employees
+            </Typography>
           </Box>
-        </Typography>
-
-        <Box
-          sx={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 2,
-            mb: 3,
-          }}
-        >
+        }
+      >
           <TextField
             select
             value={filterStatus}
             onChange={(event) => setFilterStatus(event.target.value)}
             label="Filter by Status"
             size="small"
-            sx={{ minWidth: 180 }}
+            fullWidth
           >
             <MenuItem value="ACTIVE">Active</MenuItem>
             <MenuItem value="INACTIVE">Inactive</MenuItem>
@@ -153,7 +115,7 @@ export const EmployeeDirectoryPage = () => {
             onChange={(event) => setFilterWorkMode(event.target.value)}
             label="Filter by Work Mode"
             size="small"
-            sx={{ minWidth: 180 }}
+            fullWidth
           >
             <MenuItem value="">All Work Modes</MenuItem>
             <MenuItem value="ON_SITE">On Site</MenuItem>
@@ -167,7 +129,7 @@ export const EmployeeDirectoryPage = () => {
             onChange={(event) => setFilterShift(event.target.value)}
             label="Filter by Shift"
             size="small"
-            sx={{ minWidth: 180 }}
+            fullWidth
           >
             <MenuItem value="">All Shifts</MenuItem>
             <MenuItem value="MORNING">Morning</MenuItem>
@@ -182,35 +144,43 @@ export const EmployeeDirectoryPage = () => {
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
             placeholder="Name, employee number, or email"
-            sx={{ flex: 1, minWidth: 220 }}
+            fullWidth
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <SearchRounded sx={{ mr: 1, color: "text.secondary" }} fontSize="small" />
+                ),
+              },
+            }}
           />
-        </Box>
+      </FilterPanel>
 
         {isLoading && (
-          <Box sx={{ py: 4, textAlign: "center" }}>
-            <Typography>Loading employees...</Typography>
+          <Box sx={{ py: 8, textAlign: "center" }} role="status">
+            <CircularProgress size={28} />
+            <Typography color="text.secondary" sx={{ mt: 1.5 }}>
+              Loading employee directory...
+            </Typography>
           </Box>
         )}
 
         {isError && (
-          <Box sx={{ py: 4, textAlign: "center" }}>
-            <Typography color="error">
-              Error loading employees. Please try again.
-            </Typography>
-          </Box>
+          <Alert severity="error">
+            Employee directory data could not be loaded. Verify your connection and try again.
+          </Alert>
         )}
 
         {!isLoading && !isError && filteredEmployees.length === 0 && (
-          <Box sx={{ py: 4, textAlign: "center" }}>
-            <Typography color="text.secondary">
-              No employees found matching your criteria.
-            </Typography>
-          </Box>
+          <EmptyState
+            icon={<GroupOutlined />}
+            title="No employees found"
+            description="No employee records match the current search and filter combination. Adjust the filters or clear the search term."
+          />
         )}
 
         {!isLoading && !isError && filteredEmployees.length > 0 && (
           <>
-            <TableContainer>
+            <TableContainer className="app-table-scroll">
               <Table stickyHeader>
                 <TableHead>
                   <TableRow>
@@ -228,20 +198,24 @@ export const EmployeeDirectoryPage = () => {
                 <TableBody>
                   {filteredEmployees.map((emp) => (
                     <TableRow key={emp.id} hover>
-                      <TableCell><Button component={Link} to={`/employees/${emp.id}`} size="small">{emp.employeeNumber}</Button></TableCell>
+                      <TableCell>
+                        <Button component={Link} to={`/employees/${emp.id}`} size="small" sx={{ fontWeight: 700 }}>
+                          {emp.employeeNumber}
+                        </Button>
+                      </TableCell>
                       <TableCell>
                         {emp.firstName} {emp.lastName}
                       </TableCell>
                       <TableCell>{emp.email}</TableCell>
                       <TableCell>{emp.title || "-"}</TableCell>
                       <TableCell>
-                        <StatusChip status={emp.status} />
+                        <StatusBadge status={emp.status} />
                       </TableCell>
                       <TableCell>
-                        <WorkModeChip workMode={emp.workMode} />
+                        <StatusBadge status={emp.workMode} label={emp.workMode.replace("_", " ")} color="primary" />
                       </TableCell>
                       <TableCell>
-                        <ShiftChip shift={emp.shift} />
+                        <StatusBadge status={emp.shift} label={emp.shift} color="secondary" />
                       </TableCell>
                       <TableCell>
                         {emp.availabilityPercentage}%
@@ -252,15 +226,9 @@ export const EmployeeDirectoryPage = () => {
               </Table>
             </TableContainer>
 
-            <Box sx={{ pt: 2, textAlign: "right" }}>
-              <Typography variant="body2" color="text.secondary">
-                Showing {filteredEmployees.length} of {employees.length} employees
-              </Typography>
-            </Box>
           </>
         )}
-      </Container>
-    </Box>
+    </Container>
   );
 };
 

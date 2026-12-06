@@ -28,6 +28,8 @@ import {
   useResourceRequestShortlist,
   useUpdateShortlistNotes,
 } from "../queries_resource/useResourceRequestShortlist";
+import { EmptyState } from "../components/enterprise/EmptyState";
+import { PageHeader } from "../components/enterprise/PageHeader";
 
 const statusColor: Record<AllocationStatus, "warning" | "success" | "default" | "error"> = {
   PENDING: "warning", CONFIRMED: "success", RELEASED: "default", CANCELLED: "error", COMPLETED: "success",
@@ -360,13 +362,17 @@ export function AllocationsPage() {
   };
 
   return (
-    <Container maxWidth="xl" sx={{ pt: 3, pb: 5 }}>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { sm: "center" }, mb: 3 }}>
-        <Box><Typography variant="h5">Allocation Engine</Typography><Typography color="text.secondary">Match eligible employees, shortlist recommendations, and confirm capacity-safe allocations.</Typography></Box>
-        <TextField select size="small" label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} sx={{ minWidth: 180 }}>
-          <MenuItem value="">All statuses</MenuItem><MenuItem value="PENDING">Pending</MenuItem><MenuItem value="CONFIRMED">Confirmed</MenuItem><MenuItem value="RELEASED">Released</MenuItem><MenuItem value="CANCELLED">Cancelled</MenuItem><MenuItem value="COMPLETED">Completed</MenuItem>
-        </TextField>
-      </Stack>
+    <Container maxWidth="xl" sx={{ pt: { xs: 1, md: 2 }, pb: 5 }}>
+      <PageHeader
+        eyebrow="Workforce deployment"
+        title="Allocation Engine"
+        description="Match eligible employees, review explainable recommendations, and confirm capacity-safe allocations."
+        actions={
+          <TextField select size="small" label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} sx={{ minWidth: 180 }}>
+            <MenuItem value="">All statuses</MenuItem><MenuItem value="PENDING">Pending</MenuItem><MenuItem value="CONFIRMED">Confirmed</MenuItem><MenuItem value="RELEASED">Released</MenuItem><MenuItem value="CANCELLED">Cancelled</MenuItem><MenuItem value="COMPLETED">Completed</MenuItem>
+          </TextField>
+        }
+      />
       {success && <Alert severity="success" onClose={() => setSuccess("")} sx={{ mb: 2 }}>{success}</Alert>}
       {autoResult && <Alert severity="info" onClose={() => setAutoResult("")} sx={{ mb: 2 }}>{autoResult}</Alert>}
       {!canInitiate && <Alert severity="info" sx={{ mb: 2 }}>You can view your allocation data, but matching, recommendations and allocation changes are restricted.</Alert>}
@@ -439,7 +445,12 @@ export function AllocationsPage() {
           <Typography variant="h6" sx={{ mb: 2 }}>Allocations</Typography>
           {allocationsQuery.isLoading && <LinearStatus text="Loading allocations..." />}
           {allocationsQuery.isError && <Alert severity="error">Allocations are unavailable. Refresh and try again.</Alert>}
-          {!allocationsQuery.isLoading && !allocationsQuery.isError && allocations.length === 0 && <Typography color="text.secondary">No allocations found.</Typography>}
+          {!allocationsQuery.isLoading && !allocationsQuery.isError && allocations.length === 0 && (
+            <EmptyState
+              title="No allocations found"
+              description="No allocation records match the current status filter."
+            />
+          )}
           {allocations.length > 0 && <TableContainer component={Paper} variant="outlined"><Table size="small"><TableHead><TableRow><TableCell>Employee</TableCell><TableCell>Request</TableCell><TableCell>Status</TableCell><TableCell>Dates</TableCell><TableCell /></TableRow></TableHead><TableBody>
             {allocations.map((allocation) => <TableRow key={allocation.id} hover selected={allocation.id === selectedAllocationId} onClick={() => setSelectedAllocationId(allocation.id)} sx={{ cursor: "pointer" }}>
               <TableCell>{allocation.employee ? `${allocation.employee.firstName} ${allocation.employee.lastName}` : allocation.employeeId}</TableCell><TableCell>{allocation.resourceRequest?.title ?? "Direct allocation"}</TableCell><TableCell><AllocationStatusChip status={allocation.status} /></TableCell><TableCell>{dateOnly(allocation.startDate)} – {dateOnly(allocation.endDate) || "Open"}</TableCell><TableCell><Button size="small" onClick={(event) => { event.stopPropagation(); setSelectedAllocationId(allocation.id); }}>Details</Button></TableCell>

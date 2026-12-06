@@ -19,7 +19,6 @@ import {
   ListItem,
   ListItemText,
   MenuItem,
-  Paper,
   Stack,
   TextField,
   Typography,
@@ -63,6 +62,8 @@ import {
   useExpireOverdueResourceRequests,
   useUpdateResourceRequestInterview,
 } from "../queries_resource/useResourceRequestLifecycle";
+import { EmptyState } from "../components/enterprise/EmptyState";
+import { PageHeader } from "../components/enterprise/PageHeader";
 
 const statusLabels: Record<RequestStatus, string> = {
   DRAFT: "Draft",
@@ -587,13 +588,13 @@ export function ResourceRequestsPage() {
   };
 
   return (
-    <Container maxWidth="xl" sx={{ pt: 3, pb: 5 }}>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ mb: 3, justifyContent: "space-between", alignItems: { sm: "center" } }}>
-        <Box>
-          <Typography variant="h5">Resource Requests</Typography>
-          <Typography color="text.secondary">Review demand and manage approval decisions.</Typography>
-        </Box>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+    <Container maxWidth="xl" sx={{ pt: { xs: 1, md: 2 }, pb: 5 }}>
+      <PageHeader
+        eyebrow="Demand management"
+        title="Resource Requests"
+        description="Review workforce demand, validate required skills, and manage approval decisions with a complete request history."
+        actions={
+          <>
           <TextField select label="Filter by status" size="small" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} sx={{ minWidth: 190 }}>
             <MenuItem value="">All statuses</MenuItem>
             {Object.entries(statusLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
@@ -608,13 +609,19 @@ export function ResourceRequestsPage() {
               {expiryMutation.isPending ? "Checking..." : "Expire overdue"}
             </Button>
           )}
-        </Stack>
-      </Stack>
+          </>
+        }
+      />
 
       {successMessage && <Alert severity="success" onClose={() => setSuccessMessage("")} sx={{ mb: 2 }}>{successMessage}</Alert>}
       {listQuery.isError && <Alert severity="error" action={<Button onClick={() => void listQuery.refetch()}>Retry</Button>} sx={{ mb: 2 }}>Unable to load resource requests.</Alert>}
       {listQuery.isLoading && <Box sx={{ py: 8, textAlign: "center" }}><CircularProgress /><Typography sx={{ mt: 1 }}>Loading resource requests...</Typography></Box>}
-      {!listQuery.isLoading && !listQuery.isError && requests.length === 0 && <Paper sx={{ p: 5, textAlign: "center" }}><Typography variant="h6">No resource requests found</Typography><Typography color="text.secondary">{canManage ? "Create a resource request to start the approval workflow." : "Try another status filter."}</Typography></Paper>}
+      {!listQuery.isLoading && !listQuery.isError && requests.length === 0 && (
+        <EmptyState
+          title="No resource requests found"
+          description={canManage ? "Create a resource request to start the approval workflow." : "Try another status filter to view available requests."}
+        />
+      )}
 
       {!listQuery.isLoading && !listQuery.isError && requests.length > 0 && (
         <Stack direction={{ xs: "column", lg: "row" }} spacing={2}>
