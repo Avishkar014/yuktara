@@ -4,6 +4,12 @@
 *Date: 23 November 2026*
 *Analyst Role: Senior Business Analyst, Product Architect, and Technical Lead*
 
+> **Document status:** This is a historical business-requirements analysis,
+> not a statement of current implementation or deployment status. For the
+> implemented system, use the [project README](README.md),
+> [architecture document](ARCHITECTURE.md), and the guides under
+> [docs/](docs/).
+
 ## 1. Product Vision and Problem Statement
 
 **Product Vision:**
@@ -13,13 +19,6 @@ Create a centralized workforce marketplace that enables an enterprise to discove
 - Enterprises rely on fragmented spreadsheets, email-based approvals, and disconnected resource-management tools for workforce allocation
 - This leads to slow staffing turnaround (several days), overallocation risks, bench overhead, poor skill visibility, and lack of governance
 - No unified system exists to manage employee skills, project allocations, approvals, and audits in a single workflow-driven platform
-
-**BRD Business Objectives:**
-1. Reduce staffing turnaround to fewer than 48 hours.
-2. Prevent allocations exceeding 100% employee capacity.
-3. Reduce bench overhead.
-4. Improve searchable employee skill visibility.
-5. Improve governance through approval, allocation, and audit history.
 
 **BRD Business Objectives:**
 1. Reduce staffing turnaround to fewer than 48 hours.
@@ -370,3 +369,11 @@ Document this as a deliberate BRD structure where:
 - Concurrency prevention mechanism selection (optimistic vs pessimistic locking)
 ---
 *End of STEP1 BRD Analysis*
+
+## Related documentation
+
+- [Project README](README.md)
+- [Architecture](ARCHITECTURE.md)
+- [Database and migration guide](docs/DATABASE.md)
+- [Security guide](docs/SECURITY.md)
+- [Planned deployment architecture](docs/DEPLOYMENT.md)

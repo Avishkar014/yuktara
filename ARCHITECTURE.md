@@ -1,42 +1,96 @@
 # Yuktara Architecture
 
-This document describes the architecture that is implemented in this
-repository as of December 5, 2026. It deliberately separates current runtime
-components from infrastructure that may be planned for a deployment
-environment.
+This document describes the application architecture implemented in the
+current repository. It distinguishes existing application behavior from the
+planned staging infrastructure documented in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-## 1. Current System Overview
+## 1. Architecture context
 
 Yuktara is a two-workspace web application:
 
-```text
-Browser
-  |
-  | HTTPS
-  v
-Trusted reverse proxy / load balancer / static host
-  |-- /                         -> frontend static assets
-  `-- /api/*                    -> NestJS API
-                                      |
-                                      v
-                                  PostgreSQL
+- `frontend/`: React 19, React Router 7, TypeScript 6, and Vite 8 SPA.
+- `backend/`: NestJS 12 REST API using Express, Prisma 7, and PostgreSQL.
+
+There is no root npm workspace or root `package.json`. The API uses a global
+`/api` prefix and does not currently expose a versioned route tree such as
+`/api/v1`.
+
+```mermaid
+flowchart TB
+    User[Browser user]
+
+    subgraph Edge[Planned HTTPS edge - not yet implemented]
+        CDN[CloudFront]
+        ALB[Application Load Balancer]
+        Static[S3 / frontend static origin]
+    end
+
+    subgraph App[Application code - implemented]
+        SPA[React SPA]
+        API[NestJS API]
+        Auth[JWT and permission guards]
+        Services[Domain services]
+        Prisma[Prisma ORM]
+    end
+
+    DB[(PostgreSQL)]
+
+    User -->|HTTPS| CDN
+    CDN -->|/| Static
+    CDN -->|/api/*| ALB
+    Static --> SPA
+    SPA -->|REST /api| ALB
+    ALB --> API
+    API --> Auth
+    Auth --> Services
+    Services --> Prisma
+    Prisma --> DB
 ```
 
-- `frontend/` is a React 19 single-page application built with TypeScript 6
-  and Vite 8.
-- `backend/` is a NestJS 12 REST API built with Express, Prisma 7, and
-  PostgreSQL.
-- There is no root npm workspace and no root `package.json`.
-- The API uses the global `/api` prefix. It does not currently expose an
-  `/api/v1` versioned route tree.
+The edge components are a target architecture. The repository currently
+contains no Dockerfile, NGINX configuration, infrastructure-as-code, managed
+deployment script, or deployment workflow.
 
-The repository does not contain a Dockerfile, Docker Compose file, Kubernetes
-manifest, NGINX configuration, deployment workflow, or managed deployment
-script. The `infra/docker/nginx/` directory is only an empty scaffold. Any
-container, reverse-proxy, or orchestration setup is therefore an operator or
-platform responsibility until those artifacts are added and reviewed.
+## 2. Component responsibilities
 
-## 2. Implemented Technology Stack
+### Frontend
+
+The frontend is a Vite single-page application responsible for:
+
+- rendering role-aware operational workspaces;
+- maintaining the in-memory access token and authenticated-principal state;
+- attaching the bearer access token to API requests;
+- refreshing an expired session through the HTTP-only refresh cookie;
+- routing users to login, forbidden, profile, and operational pages;
+- performing presentation-level validation and user feedback;
+- querying backend domains through TanStack Query hooks.
+
+The frontend does not own authorization decisions, allocation validation,
+matching scores, request transitions, audit immutability, or database
+consistency rules.
+
+### Backend
+
+The NestJS API is responsible for:
+
+- exposing REST/JSON endpoints under `/api`;
+- validating request payloads with a global `ValidationPipe`;
+- authenticating protected requests with a global JWT guard;
+- enforcing permissions with a global permission guard;
+- implementing domain rules and transactional writes;
+- issuing and rotating authentication sessions;
+- generating audit records and workflow notifications;
+- exposing the OpenAPI document and Swagger UI when enabled;
+- connecting to PostgreSQL through Prisma and disconnecting gracefully.
+
+### PostgreSQL
+
+PostgreSQL is the only persistent application datastore. It stores workforce,
+delivery, identity, workflow, notification, and compliance data. Prisma owns
+the schema and committed migration history.
+
+## 3. Technology stack
 
 | Layer | Implemented technology |
 |---|---|
@@ -52,46 +106,269 @@ platform responsibility until those artifacts are added and reviewed.
 | Tests | Jest, ts-jest, Nest HTTP tests, Vitest, Testing Library |
 | CI | GitHub Actions |
 
-Redis, BullMQ, Passport OAuth, MFA, Sentry, PostHog, Kubernetes, NGINX, and
-the application-level TLS listener described in earlier drafts are not part of
-the current implementation.
+Redis, BullMQ, Passport OAuth, MFA, Sentry, PostHog, Kubernetes, NGINX, and an
+application-level TLS listener are not implemented.
 
-## 3. Application Boundaries
+## 4. Frontend/backend communication
 
-### Frontend
+### Base URL and transport
 
-The frontend is a Vite SPA. Its Axios client uses:
+The API and authentication clients use:
 
-- `VITE_API_BASE_URL`, defaulting to `/api`, as the API base URL.
-- `withCredentials: true`, so cross-origin API deployments must use HTTPS
-  and compatible cookie/CORS settings.
+```text
+baseURL = VITE_API_BASE_URL || "/api"
+withCredentials = true
+```
 
-The Vite development server proxies `/api` to
-`http://127.0.0.1:4000` by default. `VITE_API_PROXY_TARGET` is a development
-server override only.
+`VITE_API_BASE_URL` is embedded when the frontend is built. The default `/api`
+value supports a same-origin deployment in which the HTTPS edge routes `/api`
+to NestJS. A cross-origin deployment requires an explicit HTTPS API origin,
+exact backend CORS configuration, and a cookie policy compatible with the
+selected origin relationship.
 
-Production hosting must serve the generated `frontend/dist` assets and route
-the `/api` path to the backend when using the default same-origin API URL.
-No production web-server configuration is committed.
+The Vite development server proxies `/api` to `http://127.0.0.1:4000` by
+default. `VITE_API_PROXY_TARGET` is development-only.
 
-### Backend
+### Request lifecycle
 
-The Nest application:
+```mermaid
+sequenceDiagram
+    participant UI as React component
+    participant AX as Axios client
+    participant API as NestJS API
+    participant DB as PostgreSQL
 
-- binds the HTTP listener to `0.0.0.0`;
-- serves the API under `/api`;
-- uses global DTO validation with whitelisting, rejection of unknown
-  properties, and transformation;
-- enables Helmet, cookie parsing, credential-aware CORS, and request
-  correlation IDs;
-- enables Nest shutdown hooks;
-- exposes the generated OpenAPI document and Swagger UI only when explicitly
-  enabled or outside production.
+    UI->>AX: Domain request
+    AX->>API: Authorization: Bearer access token
+    API->>API: Validate JWT and load current principal
+    API->>API: Check required permission
+    API->>DB: Domain query or transactional write
+    DB-->>API: Result
+    API-->>AX: JSON response
+    AX-->>UI: Typed response
 
-## 4. API Strategy
+    alt Access token expired
+        AX->>API: POST /api/auth/refresh with refresh cookie
+        API->>DB: Revoke old session and create rotated session
+        API-->>AX: New access token + Set-Cookie
+        AX->>API: Retry original request with new access token
+    end
+```
 
-The API is REST/JSON and currently uses the `/api` prefix. Controllers are
-organized by domain:
+The Axios response interceptor retries one failed request after a successful
+refresh. Concurrent refresh calls are coalesced by a single in-flight promise
+in the frontend session module.
+
+## 5. Authentication and refresh-token lifecycle
+
+### Login
+
+1. The client posts email and password to `/api/auth/login`.
+2. The backend loads the user, roles, and permissions from PostgreSQL.
+3. The password is compared with bcrypt. A dummy hash is used for unknown
+   accounts to reduce account-enumeration timing differences.
+4. The backend signs a short-lived JWT access token containing the user ID,
+   email, and `type: "access"`.
+5. The backend generates a random refresh token, stores only its SHA-256 hash
+   in `RefreshSession`, and returns the raw token only in an HTTP-only cookie.
+6. The response body contains the access token and authenticated principal,
+   not the refresh token.
+
+### Request authentication
+
+The global JWT guard:
+
+- extracts `Authorization: Bearer <token>`;
+- verifies signature and expiration;
+- rejects token types other than `access`;
+- reloads the current principal and permissions from PostgreSQL;
+- returns `401` for missing or invalid authentication.
+
+### Refresh and rotation
+
+```mermaid
+sequenceDiagram
+    participant UI as Browser
+    participant API as Auth API
+    participant DB as PostgreSQL
+
+    UI->>API: POST /api/auth/refresh + refresh cookie
+    API->>DB: Find session by SHA-256 token hash
+    API->>DB: Revoke old session conditionally
+    API->>DB: Create new RefreshSession
+    API-->>UI: New access token + rotated HTTP-only cookie
+
+    Note over API,DB: Refresh token is never stored in plaintext
+```
+
+The old refresh session is revoked before a new session is created. A session
+is rejected if it is missing, revoked, expired, or belongs to a non-active
+user.
+
+### Logout
+
+Logout revokes the current refresh session when present and clears the cookie.
+The frontend clears its in-memory access token even if the logout request
+fails.
+
+## 6. RBAC and permission model
+
+### Data model
+
+```text
+User --< UserRole >-- Role --< RolePermission >-- Permission
+```
+
+- `UserRole` assigns roles to users.
+- `RolePermission` assigns permissions to roles.
+- Permissions are loaded for the authenticated principal on every protected
+  request.
+- Frontend role and permission checks improve usability but are not trusted
+  for authorization.
+
+### Implemented roles
+
+| Role | Effective permissions |
+|---|---|
+| `ADMIN` | All 17 canonical permissions |
+| `PROJECT_MANAGER` | `employees.read.all`, `skills.read`, `requests.read`, `requests.manage`, `allocations.read`, `allocations.initiate`, `projects.read`, `projects.manage` |
+| `RESOURCE_MANAGER` | `employees.read.all`, `employees.manage`, `skills.read`, `requests.read`, `requests.approve`, `allocations.read`, `allocations.initiate`, `allocations.manage`, `projects.read`, `projects.manage`, `analytics.read` |
+| `LEARNING_AND_DEVELOPMENT` | `employees.read.all`, `skills.read`, `skills.manage` |
+| `EMPLOYEE` | `employees.read.own`, `employees.update.own`, `skills.read`, `requests.read`, `allocations.read` |
+
+The committed RBAC seed also retains `LEARNING_DEVELOPMENT` with the same
+three grants as `LEARNING_AND_DEVELOPMENT`. The canonical `ADMIN` permission
+set is protected from ordinary permission edits.
+
+### Guard behavior
+
+- Missing or invalid access token: `401 Unauthorized`.
+- Valid token without the required permission: `403 Forbidden`.
+- A permission decorator may specify more than one acceptable permission.
+- Frontend `PermissionGuard` and `ProtectedRoute` mirror backend requirements
+  for user experience only.
+
+## 7. Main business workflows
+
+### Resource request and approval
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> SUBMITTED
+    SUBMITTED --> APPROVED
+    SUBMITTED --> REJECTED
+    SUBMITTED --> DRAFT
+    REJECTED --> DRAFT
+    APPROVED --> FULFILLED
+    APPROVED --> EXPIRED
+    APPROVED --> CANCELLED
+```
+
+The request service owns valid state transitions, date-range validation,
+duplicate skill checks, mandatory/preferred skill separation, approval-history
+creation, and notifications. Client-supplied actors are not trusted.
+
+### Matching and shortlisting
+
+Matching is available only for an approved request. Candidate eligibility
+considers:
+
+- mandatory skill presence and minimum proficiency;
+- requested experience range;
+- an active certification valid through the request end date when required;
+- capacity available for the requested period.
+
+The response explains each criterion and produces an eligibility flag and
+score. Matching does not itself create an allocation. Persisted shortlist
+operations are separately permission-protected and also require an approved
+request.
+
+### Allocation lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> CONFIRMED
+    PENDING --> CANCELLED
+    CONFIRMED --> RELEASED
+    CONFIRMED --> COMPLETED
+    CONFIRMED --> CANCELLED
+    RELEASED --> [*]
+    COMPLETED --> [*]
+    CANCELLED --> [*]
+```
+
+Backend services enforce:
+
+- allocation percentage from 1 through 100;
+- no overlapping allocation may exceed 100 percent capacity;
+- start date cannot precede the employee hire date;
+- allocation dates must fall within the approved request range;
+- matching/allocation creation requires an approved request;
+- Project Manager creation starts in `PENDING`;
+- Resource Manager confirmation and modification require
+  `allocations.manage`;
+- state changes and allocation history are written transactionally.
+
+## 8. PostgreSQL and Prisma data architecture
+
+### Model groups
+
+| Domain | Prisma models |
+|---|---|
+| Identity and authorization | `User`, `Role`, `Permission`, `UserRole`, `RolePermission`, `RefreshSession` |
+| Workforce | `Employee`, `EmployeeSkill`, `Certification`, `Skill` |
+| Delivery | `Project`, `ResourceRequest`, `ResourceRequestSkill`, `Allocation`, `AllocationHistory`, `ResourceRequestShortlist` |
+| Workflow and communication | `ApprovalHistory`, `Notification` |
+| Compliance | `AuditLog`, `AuditRetentionPolicy` |
+
+```mermaid
+erDiagram
+    Employee ||--o{ EmployeeSkill : has
+    Skill ||--o{ EmployeeSkill : classifies
+    Employee ||--o{ Certification : holds
+    Project ||--o{ ResourceRequest : requests
+    ResourceRequest ||--o{ ResourceRequestSkill : specifies
+    Skill ||--o{ ResourceRequestSkill : requires
+    ResourceRequest ||--o{ ResourceRequestShortlist : shortlists
+    Employee ||--o{ ResourceRequestShortlist : candidate
+    ResourceRequest ||--o{ Allocation : fulfilled_by
+    Employee ||--o{ Allocation : allocated
+    Allocation ||--o{ AllocationHistory : records
+    User ||--o{ ApprovalHistory : acts
+    User ||--o{ Notification : receives
+    User ||--o{ UserRole : assigned
+    Role ||--o{ UserRole : includes
+    Role ||--o{ RolePermission : grants
+    Permission ||--o{ RolePermission : included
+    User ||--o{ RefreshSession : owns
+```
+
+`AuditLog` records are append-only at the database layer. A PostgreSQL
+trigger rejects updates and deletes.
+
+### Migration strategy
+
+Application startup never runs `prisma migrate deploy`. Migrations are a
+separate controlled release step:
+
+1. verify a current backup and restore procedure;
+2. review `npx prisma migrate status`;
+3. run `npx prisma migrate deploy` with the deployment database identity;
+4. run `npx prisma generate` when the schema/client changed;
+5. build and deploy the application artifact;
+6. verify readiness, login, and critical workflows.
+
+Schema rollback normally requires a reviewed forward migration. Destructive
+reset/truncate/delete procedures are not normal deployment mechanisms.
+
+See [docs/DATABASE.md](docs/DATABASE.md) for migration history, baseline
+considerations, and recovery guidance.
+
+## 9. API structure
+
+The API is REST/JSON with a global `/api` prefix.
 
 | Domain | Controller base path |
 |---|---|
@@ -100,174 +377,121 @@ organized by domain:
 | Users and RBAC administration | `/api/users` |
 | Employees | `/api/employees` |
 | Projects | `/api/projects` |
-| Resource requests | `/api/resource-requests` |
+| Resource requests and shortlists | `/api/resource-requests` |
 | Matching and allocations | `/api/allocations` |
 | Skills | `/api/skills` |
 | Analytics | `/api/analytics` |
 | Notifications | `/api/notifications` |
 | Audit | `/api/audit-logs` |
 
-Authentication endpoints (`login`, `refresh`, and `logout`) and the health
-probe are public. Other endpoints use JWT bearer authentication and
-permission guards. The generated OpenAPI document currently contains 57 paths
-and 127 schemas; the OpenAPI integration test compares that document with the
-routes registered by Nest.
+OpenAPI is generated at runtime from Nest controllers and DTOs. Swagger UI is
+enabled outside production by default and disabled in production unless
+`SWAGGER_ENABLED=true` is explicitly set. The raw OpenAPI JSON is exposed at
+`<swagger-path>-json`.
 
-## 5. Authentication, Authorization, and Security
+## 10. Error handling and validation
 
-### Authentication
+- A global `ValidationPipe` transforms payloads, accepts whitelisted DTO
+  properties, and rejects unknown properties.
+- Domain DTOs use `class-validator` for required fields, formats, ranges, and
+  enum values.
+- Domain services throw standard Nest exceptions for invalid state,
+  conflicts, missing resources, and permission failures.
+- Authentication failures use generic messages to reduce account enumeration.
+- Most errors use Nest's standard exception response format. There is no
+  custom global response envelope or custom exception filter.
+- OpenAPI documents the shared error shape, including `statusCode`, `error`,
+  `message`, and optional `correlationId`.
 
-- Login verifies a bcrypt password hash and returns a signed JWT access token.
-- The refresh token is random, stored only as a SHA-256 hash in PostgreSQL,
-  and rotated on each refresh.
-- The refresh token is sent in an HTTP-only cookie scoped to `/api/auth`,
-  with `SameSite=Lax`.
-- `COOKIE_SECURE=true` is mandatory when `NODE_ENV=production`.
-- Access-token and refresh-session lifetimes are controlled by
-  `JWT_ACCESS_TTL_SECONDS` and `JWT_REFRESH_TTL_DAYS`.
-
-### Authorization
-
-Authorization is enforced by backend JWT and permission guards. The frontend
-route guards and navigation are usability controls, not the security
-boundary. Roles and permissions are stored in PostgreSQL and resolved for
-each authenticated request.
-
-The implemented roles are `ADMIN`, `PROJECT_MANAGER`, `RESOURCE_MANAGER`,
-`LEARNING_AND_DEVELOPMENT`, and `EMPLOYEE`. The backend also normalizes the
-legacy `LEARNING_DEVELOPMENT` role name. The `ADMIN` permission set is
-protected from ordinary permission edits.
-
-### HTTP Security
+## 11. Security controls
 
 - Helmet supplies secure HTTP response headers.
-- CORS credentials are enabled, so wildcard origins are rejected.
-- Production CORS origins must be explicit HTTPS origins when configured.
+- Credential-aware CORS is enabled. Wildcard origins are rejected, and
+  production origins must use exact HTTPS origins.
 - `TRUST_PROXY_HOPS` controls whether and how many proxy hops Express trusts
-  for forwarded client-address headers. It must match the actual ingress
-  topology.
-- DTOs are validated globally; unknown properties are rejected.
-- Login and refresh endpoints are rate-limited, and repeated failed logins
+  for forwarded client-address headers.
+- Global JWT and permission guards protect non-public routes.
+- The refresh cookie is HTTP-only, secure in production, `SameSite=Lax`, and
+  scoped to `/api/auth`.
+- Refresh tokens are random and stored only as SHA-256 hashes.
+- Login and refresh endpoints are rate-limited. Repeated failed logins
   receive progressive backoff.
-- Sensitive authentication failures use a generic response to reduce account
-  enumeration.
+- Login failures do not reveal whether an account exists.
+- DTO validation rejects unknown properties.
+- Swagger is not exposed by default in production.
 
-There is no application-level TLS configuration. HTTPS must terminate at a
-trusted reverse proxy, load balancer, or platform ingress, and the proxy must
-forward the original host/protocol information consistently.
+See [docs/SECURITY.md](docs/SECURITY.md) for the full security contract and
+hardening opportunities.
 
-## 6. Data Architecture
-
-PostgreSQL is the only persistent application datastore. Prisma owns the
-schema and committed migrations under `backend/prisma/migrations/`.
-
-Major model groups are:
-
-- identity and authorization: `User`, `Role`, `Permission`, `UserRole`,
-  `RolePermission`, and `RefreshSession`;
-- workforce: `Employee`, `EmployeeSkill`, `Certification`, and `Skill`;
-- delivery: `Project`, `ResourceRequest`, `ResourceRequestSkill`,
-  `Allocation`, `AllocationHistory`, and `ResourceRequestShortlist`;
-- workflow and communication: `ApprovalHistory` and `Notification`;
-- compliance: `AuditLog` and `AuditRetentionPolicy`.
-
-Audit records are append-only at the database layer. A PostgreSQL trigger
-rejects updates and deletes to `AuditLog` rows.
-
-### Migration Strategy
-
-The application never runs `prisma migrate deploy` during startup. Schema
-changes are deployed as a separate, controlled operator step:
-
-1. take and verify a database backup;
-2. review `npx prisma migrate status`;
-3. run `npx prisma migrate deploy` with the deployment database URL;
-4. run `npx prisma generate` when the Prisma client/schema changed;
-5. deploy the application and verify health and critical workflows.
-
-`prisma migrate reset`, destructive SQL, truncation, and deletion of
-production data are not normal deployment procedures. Migration rollback
-must use a reviewed forward-fix migration unless a separately verified
-backup/restore plan is approved.
-
-## 7. Production Deployment Topology
-
-The repository does not implement deployment infrastructure. A compatible
-production topology is:
-
-```text
-Internet
-   |
-HTTPS load balancer / reverse proxy
-   |-- static frontend host
-   `-- HTTP request to NestJS on a private network
-          `-- TLS PostgreSQL connection
-```
-
-Required operator decisions:
-
-- terminate public TLS at the ingress;
-- redirect HTTP to HTTPS;
-- set `COOKIE_SECURE=true`;
-- configure `CORS_ORIGINS` only for genuinely cross-origin frontend origins;
-- set `TRUST_PROXY_HOPS` to the exact number of trusted proxy hops, or leave it
-  at `0` when the API is reached directly;
-- restrict PostgreSQL network access and use a TLS-enabled database URL where
-  supported;
-- store secrets in the platform secret manager, not repository files or
-  container images;
-- provide PostgreSQL backups, retention, monitoring, and a tested restore
-  procedure outside the application repository.
-
-The current health endpoint is a lightweight process-level probe. It does
-not query PostgreSQL or verify every downstream dependency, so it should not
-be treated as a complete readiness check without an external platform-specific
-readiness policy.
-
-## 8. Logging, Health, and Shutdown
+## 12. Logging, correlation, health, and shutdown
 
 - Every request receives a safe correlation ID, returned in
-  `x-correlation-id`.
-- Failed responses produce a structured, secret-free warning containing the
-  correlation ID, method, path, and status.
-- Most application errors use Nest's standard exception response format;
-  there is no custom global response envelope or custom exception filter.
-- `GET /api/health` returns the service status and service name.
-- Nest shutdown hooks are enabled, and `PrismaService` disconnects during
-  module destruction.
+  `x-correlation-id`. A valid client-supplied ID is accepted; otherwise a
+  UUID is generated.
+- Failed responses produce a structured warning containing correlation ID,
+  method, path, and status. It intentionally excludes request bodies,
+  credentials, and tokens.
+- `GET /api/health` returns service status and service name.
+- The health endpoint is a lightweight process-level probe and does not query
+  PostgreSQL.
+- Nest shutdown hooks are enabled.
+- `PrismaService` disconnects during module destruction.
 
-The repository does not include centralized logs, metrics, distributed
-tracing, error tracking, or alerting. Production platforms should collect
+The repository does not contain centralized logs, metrics, distributed
+tracing, error tracking, or alerting. A deployment platform must collect
 stdout/stderr, protect log access, define retention, and alert on failed
-health probes and elevated `4xx`/`5xx` rates.
+health probes and elevated error rates.
 
-## 9. CI/CD and Test Strategy
+## 13. CI architecture
 
-The repository has three GitHub Actions workflows:
+```mermaid
+flowchart LR
+    Event[PR or push to main] --> Build[Build workflow]
+    Event --> Test[Test workflow]
+    Event --> Lint[Lint workflow]
 
-- `build.yml`: backend and frontend production builds;
-- `lint.yml`: backend production-source typecheck and frontend lint/typecheck;
-- `test.yml`: backend unit tests, OpenAPI integration tests, RBAC tests,
-  Phase 10 security tests, frontend tests, Prisma schema validation, and
-  dependency audits.
+    Build --> BBuild[Backend production build]
+    Build --> FBuild[Frontend production build]
+    Test --> Unit[Backend unit + OpenAPI]
+    Test --> RBAC[Backend RBAC HTTP suite]
+    Test --> Security[Backend security suite]
+    Test --> Prisma[Prisma validate]
+    Test --> Audit[Dependency audits]
+    Test --> Frontend[Frontend Vitest suite]
+    Lint --> BackendType[Backend production typecheck]
+    Lint --> FrontendType[Frontend lint + typecheck]
+```
 
-CI uses Node.js `22.22.3`. Prisma generation and validation use a
-non-secret placeholder `DATABASE_URL` because Prisma config resolves the
-variable at configuration load time; schema validation does not connect to a
-database.
+All workflows use Node `22.22.3`, `npm ci`, npm caching, least-privilege
+`contents: read` permissions, and concurrency cancellation. Backend jobs run
+Prisma generation with a non-secret placeholder `DATABASE_URL`; no CI job
+connects to PostgreSQL.
 
-There is no deployment workflow. CI success is evidence that the checked-in
-code passes the repository's automated checks, not evidence that a production
-environment has been configured or deployed.
+CI does not provision a disposable database, apply migrations, build a
+container, publish an artifact, deploy an environment, or run a staging smoke
+test. There is no deployment workflow.
 
-## 10. Scaling and Reliability Boundaries
+## 14. Current architectural limitations
 
-The API is stateless apart from PostgreSQL-backed application state and the
-in-memory failed-login throttle state. Multiple API instances can serve
-traffic, but each instance has its own throttling map, so rate-limit behavior
-is not globally coordinated.
+- The production edge, container runtime, hosting resources, deployment
+  workflow, and infrastructure-as-code are not implemented.
+- The frontend requires a hosting-layer SPA fallback and `/api` routing rule.
+- No database-aware readiness endpoint exists.
+- The API route tree is not versioned.
+- Failed-login backoff state is in-memory and instance-local.
+- JWTs do not declare issuer or audience claims.
+- Refresh-token reuse does not revoke a token family.
+- PostgreSQL integration suites and migration application are absent from CI.
+- Centralized observability, alerting, backup automation, and restore testing
+  are outside the repository.
+- There is no cache, queue, background worker, distributed rate limiter,
+  service discovery, or autoscaling configuration.
 
-There is no implemented cache, queue, background worker, distributed rate
-limiter, service discovery, or autoscaling configuration. Those capabilities
-must be introduced and reviewed as architecture changes rather than assumed
-from the empty `infra/` scaffold.
+## 15. Related documentation
+
+- [Project README](README.md)
+- [Planned deployment architecture](docs/DEPLOYMENT.md)
+- [Database and migration guide](docs/DATABASE.md)
+- [Security guide](docs/SECURITY.md)
+- [Backend guide](backend/README.md)
+- [Frontend guide](frontend/README.md)
