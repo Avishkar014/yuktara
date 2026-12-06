@@ -129,6 +129,49 @@ export class CertificationResponseDto {
   notes: string | null;
 }
 
+export class EmployeeDomainExperienceResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ format: 'uuid' })
+  employeeId: string;
+
+  @ApiProperty({ example: 'Banking and financial services' })
+  domain: string;
+
+  @ApiProperty({ minimum: 0, maximum: 80 })
+  yearsOfExperience: number;
+
+  @ApiProperty({ nullable: true })
+  evidenceProjectReference: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: string;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  updatedAt: string;
+}
+
+export class EmployeePreferenceResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ format: 'uuid' })
+  employeeId: string;
+
+  @ApiProperty({ type: [String] })
+  preferredLocations: string[];
+
+  @ApiProperty({ enum: WorkMode, enumName: 'WorkMode', isArray: true })
+  preferredWorkModes: WorkMode[];
+
+  @ApiProperty({ type: [String] })
+  preferredDomains: string[];
+
+  @ApiProperty({ type: [String] })
+  preferredRoles: string[];
+}
+
 /** Project embedded in employee allocation details. */
 export class EmployeeAllocationProjectDto {
   @ApiProperty({ format: 'uuid', example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
@@ -181,6 +224,12 @@ export class EmployeeAllocationRequestDto {
 
   @ApiProperty({ nullable: true })
   mandatoryCertificationName: string | null;
+
+  @ApiProperty({ nullable: true })
+  requiredDomain: string | null;
+
+  @ApiProperty({ type: [String] })
+  preferredDomains: string[];
 
   @ApiProperty({ example: 100 })
   allocationPercentage: number;
@@ -290,6 +339,12 @@ export class EmployeeProfileResponseDto extends EmployeeResponseDto {
   @ApiProperty({ type: [CertificationResponseDto] })
   certifications: CertificationResponseDto[];
 
+  @ApiProperty({ type: [EmployeeDomainExperienceResponseDto] })
+  domainExperiences: EmployeeDomainExperienceResponseDto[];
+
+  @ApiProperty({ type: EmployeePreferenceResponseDto, nullable: true })
+  preference: EmployeePreferenceResponseDto | null;
+
   @ApiProperty({ type: [EmployeeAllocationResponseDto] })
   allocations: EmployeeAllocationResponseDto[];
 
@@ -304,6 +359,12 @@ export class EmployeeSelfProfileResponseDto extends EmployeeResponseDto {
 
   @ApiProperty({ type: [CertificationResponseDto] })
   certifications: CertificationResponseDto[];
+
+  @ApiProperty({ type: [EmployeeDomainExperienceResponseDto] })
+  domainExperiences: EmployeeDomainExperienceResponseDto[];
+
+  @ApiProperty({ type: EmployeePreferenceResponseDto, nullable: true })
+  preference: EmployeePreferenceResponseDto | null;
 
   @ApiProperty({ type: EmployeeProfileCompletenessResponseDto })
   profileCompleteness: EmployeeProfileCompletenessResponseDto;

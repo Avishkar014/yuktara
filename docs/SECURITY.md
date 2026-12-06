@@ -234,6 +234,39 @@ unless shared throttling is implemented.
 - The API does not create its own TLS listener; TLS belongs at the trusted
   edge.
 
+## Employee resume and document security
+
+- Resume uploads accept only PDF and DOCX and are limited to 5 MB by both
+  Multer and server-side validation.
+- The server verifies actual content signatures: PDF must begin with
+  `%PDF-`, and DOCX must be a ZIP/OOXML package containing the expected
+  content-type and main-document entries. A filename extension or client MIME
+  type alone is never accepted as proof of file type.
+- Original filenames are sanitized for display and attachment headers, while
+  storage keys are generated UUID paths. Storage keys are not returned by the
+  API or written to audit values.
+- The local storage implementation rejects traversal keys, resolves every
+  path beneath its configured root, and uses exclusive writes to prevent key
+  collisions.
+- Employees may manage only their own resumes. Cross-employee access is
+  rejected in the service even when a route is reached with a valid token.
+- Project Managers may read resumes with `employees.read.all`; Resource
+  Managers and Administrators may additionally mutate them with
+  `employees.manage`. Learning & Development document access is denied.
+- Downloads are authenticated API responses with attachment headers. There
+  are no public object URLs, static-file aliases, or directory listings.
+- Upload, download, replacement, and deletion are audited. Audit payloads
+  contain document metadata but not the private storage key.
+
+Production requirements for the current local implementation:
+
+- mount `DOCUMENT_STORAGE_PATH` on durable, non-public storage;
+- use one backend instance unless a shared S3-compatible adapter is added;
+- restrict operating-system permissions to the backend runtime identity;
+- back up the storage volume together with the database, or adopt a managed
+  object store before horizontal scaling; and
+- monitor or periodically remove unreferenced objects left by failed cleanup.
+
 ## Reverse proxy and client-IP trust
 
 `TRUST_PROXY_HOPS` controls Express trust for forwarded client-address
@@ -265,6 +298,10 @@ Incorrect proxy trust can affect audit IP addresses and abuse-control keys.
 `TRUST_PROXY_HOPS`, `SWAGGER_ENABLED`, and `SWAGGER_PATH` are configuration
 values rather than secrets, but they still require controlled deployment
 configuration.
+
+`DOCUMENT_STORAGE_PATH` is also non-secret configuration. It must point to a
+private directory that is excluded from frontend assets, source control,
+image layers, and public static serving.
 
 `VITE_API_BASE_URL` and `VITE_API_PROXY_TARGET` are frontend build-time
 configuration and are embedded into the browser bundle. Never use them to

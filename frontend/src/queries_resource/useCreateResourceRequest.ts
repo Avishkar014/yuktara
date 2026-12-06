@@ -54,6 +54,9 @@ export const resourceRequestFormSchema = z.object({
   expectedFulfillmentDate: z.string().optional(),
   experienceRange: z.string().optional(),
   mandatoryCertificationName: z.string().optional(),
+  requiredDomain: z.string().trim().min(2).max(100).optional(),
+  preferredDomains: z.array(z.string().trim().min(1).max(100)).max(10).default([]),
+  interviewRequired: z.boolean().optional().default(false),
   status: z.enum(["DRAFT", "SUBMITTED"]),
   mandatorySkills: z.array(z.object({
     skillId: z.string().min(1, "Skill is required"),
@@ -113,6 +116,9 @@ const updateResourceRequestSchema = z.object({
   expectedFulfillmentDate: z.string().optional(),
   experienceRange: z.string().optional(),
   mandatoryCertificationName: z.string().optional(),
+  requiredDomain: z.string().trim().min(2).max(100).optional(),
+  preferredDomains: z.array(z.string().trim().min(1).max(100)).max(10).optional(),
+  interviewRequired: z.boolean().optional(),
 }).superRefine((data, context) => {
   if (data.dateRangeStart && data.dateRangeEnd && data.dateRangeEnd < data.dateRangeStart) {
     context.addIssue({

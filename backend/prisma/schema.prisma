@@ -70,6 +70,46 @@ enum NotificationType {
   ALLOCATION_CREATED
   ALLOCATION_UPDATED
   ALLOCATION_CANCELLED
+  REIMBURSEMENT_APPROVED
+  REIMBURSEMENT_REJECTED
+  REIMBURSEMENT_PAID
+  LEARNING_RECOMMENDATION_CREATED
+  LEARNING_RECOMMENDATION_STATUS_UPDATED
+}
+
+enum InterviewStatus {
+  NOT_REQUIRED
+  PENDING
+  SCHEDULED
+  PASSED
+  FAILED
+}
+
+enum CertificationReimbursementStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  PAID
+  CANCELLED
+}
+
+enum EmployeeDocumentType {
+  RESUME
+}
+
+enum SkillGapSeverity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum LearningRecommendationStatus {
+  RECOMMENDED
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  DISMISSED
 }
 
 model User {
@@ -89,6 +129,8 @@ model User {
   notifications       Notification[]
   allocationHistories AllocationHistory[] @relation("AllocationHistoryActor")
   resourceRequestShortlists ResourceRequestShortlist[] @relation("ShortlistedBy")
+  certificationReimbursementsReviewed CertificationReimbursement[] @relation("CertificationReimbursementReviewer")
+  learningRecommendationsAssigned LearningRecommendation[] @relation("LearningRecommendationAssigner")
 
   @@index([status])
 }
@@ -151,6 +193,8 @@ model ResourceRequest {
   headcount                  Int
   experienceRange            String?
   mandatoryCertificationName String?
+  requiredDomain              String?
+  preferredDomains            String[]       @default([])
   allocationPercentage       Float         @default(100)
   dateRangeStart             DateTime
   dateRangeEnd               DateTime
@@ -161,6 +205,10 @@ model ResourceRequest {
   billingStatus              String?
   businessJustification      String?
   expectedFulfillmentDate    DateTime?
+  interviewRequired          Boolean         @default(false)
+  interviewStatus            InterviewStatus @default(NOT_REQUIRED)
+  interviewScheduledAt       DateTime?
+  interviewOutcome           String?
   status                     RequestStatus @default(DRAFT)
   createdAt                  DateTime      @default(now())
   updatedAt                  DateTime      @updatedAt
@@ -172,10 +220,13 @@ model ResourceRequest {
   allocationHistories   AllocationHistory[]
   notifications         Notification[]
   shortlists            ResourceRequestShortlist[]
+  learningRecommendations LearningRecommendation[]
 
   @@index([projectId])
   @@index([status])
   @@index([priority])
+  @@index([status, expectedFulfillmentDate])
+  @@index([status, dateRangeEnd])
 }
 
 model ApprovalHistory {
@@ -184,7 +235,7 @@ model ApprovalHistory {
   previousStatus    RequestStatus
   newStatus         RequestStatus
   action            ApprovalAction
-  actorId           String
+  actorId           String?
   actorDisplayName  String
   actorEmail        String
   comment           String?
@@ -192,7 +243,7 @@ model ApprovalHistory {
   createdAt         DateTime       @default(now())
 
   resourceRequest ResourceRequest @relation(fields: [resourceRequestId], references: [id], onDelete: Cascade)
-  actor           User            @relation(fields: [actorId], references: [id])
+  actor           User?           @relation(fields: [actorId], references: [id], onDelete: SetNull)
   notifications   Notification[]
 
   @@index([resourceRequestId, createdAt])
@@ -208,6 +259,8 @@ model Notification {
   resourceRequestId   String?
   approvalHistoryId   String?
   allocationHistoryId String?
+  certificationReimbursementId String?
+  learningRecommendationId String?
   readAt              DateTime?
   createdAt           DateTime         @default(now())
 
@@ -215,11 +268,15 @@ model Notification {
   resourceRequest   ResourceRequest?   @relation(fields: [resourceRequestId], references: [id], onDelete: Cascade)
   approvalHistory   ApprovalHistory?   @relation(fields: [approvalHistoryId], references: [id], onDelete: Cascade)
   allocationHistory AllocationHistory? @relation(fields: [allocationHistoryId], references: [id], onDelete: Cascade)
+  certificationReimbursement CertificationReimbursement? @relation(fields: [certificationReimbursementId], references: [id], onDelete: Cascade)
+  learningRecommendation LearningRecommendation? @relation(fields: [learningRecommendationId], references: [id], onDelete: Cascade)
 
   @@unique([approvalHistoryId, userId, type])
   @@unique([allocationHistoryId, userId, type])
   @@index([userId, readAt, createdAt])
   @@index([resourceRequestId])
+  @@index([certificationReimbursementId])
+  @@index([learningRecommendationId])
 }
 
 model ResourceRequestSkill {
@@ -258,9 +315,86 @@ model Employee {
 
   skills              EmployeeSkill[]     @relation("EmployeeSkills")
   certifications      Certification[]     @relation("EmployeeCertifications")
+  certificationReimbursements CertificationReimbursement[]
+  documents               EmployeeDocument[]
+  domainExperiences   EmployeeDomainExperience[]
+  preference          EmployeePreference?
   allocationHistories AllocationHistory[]
   user                User?
   resourceRequestShortlists ResourceRequestShortlist[]
+  learningRecommendations LearningRecommendation[]
+}
+
+model EmployeeDocument {
+  id               String              @id @default(uuid())
+  employeeId       String
+  originalFilename String
+  mimeType         String
+  fileSize         Int
+  storageKey       String              @unique
+  documentType     EmployeeDocumentType @default(RESUME)
+  uploadedAt       DateTime            @default(now())
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, documentType])
+  @@index([employeeId, uploadedAt])
+}
+
+model EmployeeDomainExperience {
+  id                       String   @id @default(uuid())
+  employeeId               String
+  domain                   String
+  yearsOfExperience        Int
+  evidenceProjectReference String?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, domain])
+  @@index([employeeId, domain])
+}
+
+model EmployeePreference {
+  id                 String     @id @default(uuid())
+  employeeId         String     @unique
+  preferredLocations String[]   @default([])
+  preferredWorkModes WorkMode[] @default([])
+  preferredDomains   String[]   @default([])
+  preferredRoles     String[]   @default([])
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model CertificationReimbursement {
+  id                    String                           @id @default(uuid())
+  employeeId            String
+  certificationName     String
+  certificationProvider String
+  certificationDate     DateTime
+  requestedAmount       Decimal                          @db.Decimal(12, 2)
+  currency              String                           @default("INR")
+  justification         String
+  status                CertificationReimbursementStatus @default(DRAFT)
+  reviewerId            String?
+  reviewRemarks         String?
+  submittedDate         DateTime?
+  reviewedDate          DateTime?
+  createdAt             DateTime                         @default(now())
+  updatedAt             DateTime                         @updatedAt
+
+  employee       Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewer       User?           @relation("CertificationReimbursementReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  notifications Notification[]
+
+  @@index([employeeId, status])
+  @@index([status, submittedDate])
+  @@index([reviewerId, status])
 }
 
 model ResourceRequestShortlist {
@@ -348,6 +482,7 @@ model Skill {
   levelScale            String                 @default("1-5")
   employeeSkills        EmployeeSkill[]        @relation("EmployeeSkills")
   resourceRequestSkills ResourceRequestSkill[] @relation("ResourceRequestSkills")
+  learningRecommendations LearningRecommendation[]
 }
 
 model EmployeeSkill {
@@ -362,6 +497,39 @@ model EmployeeSkill {
   skill    Skill    @relation("EmployeeSkills", fields: [skillId], references: [id])
 
   @@unique([employeeId, skillId])
+}
+
+model LearningRecommendation {
+  id                   String                       @id @default(uuid())
+  employeeId           String
+  skillId              String
+  currentProficiency   Int
+  targetProficiency    Int
+  recommendedActivity  String
+  provider             String
+  resourceUrl          String?
+  estimatedHours       Int
+  priority             Int                          @default(3)
+  progressPercentage   Int                          @default(0)
+  status               LearningRecommendationStatus @default(RECOMMENDED)
+  targetCompletionDate DateTime?
+  gapSeverity          SkillGapSeverity
+  gapExplanation       String
+  sourceResourceRequestId String?
+  assignedById         String
+  createdAt            DateTime                     @default(now())
+  updatedAt            DateTime                     @updatedAt
+
+  employee             Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  skill                Skill             @relation(fields: [skillId], references: [id], onDelete: Restrict)
+  assignedBy           User              @relation("LearningRecommendationAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  sourceResourceRequest ResourceRequest? @relation(fields: [sourceResourceRequestId], references: [id], onDelete: SetNull)
+  notifications        Notification[]
+
+  @@index([employeeId, status])
+  @@index([skillId, status])
+  @@index([assignedById])
+  @@index([sourceResourceRequestId])
 }
 
 model Certification {

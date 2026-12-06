@@ -370,6 +370,48 @@ Document this as a deliberate BRD structure where:
 ---
 *End of STEP1 BRD Analysis*
 
+## Phase 25 implementation note (6 December 2026)
+
+This historical BRD analysis is not an implementation-status report. The
+current implementation now stores employee domain experience and employee
+preferences, captures required/preferred domains on resource requests, and
+activates the existing 5-point domain-experience and 5-point employee-
+preference matching factors. These remain explainable bonuses and do not
+replace mandatory-skill, certification-validity, experience, or capacity
+eligibility rules. Resume upload, reimbursement, Redis/BullMQ, Socket.io,
+auto-allocation, SSO, and managed AWS deployment remain outside Phase 25.
+
+## Phase 26 implementation note (6 December 2026)
+
+The certification-cost reimbursement requirement is now implemented. Employees
+can create, update, submit, cancel, list, and inspect their own reimbursement
+requests. Learning & Development users can list submitted requests, approve
+or reject them with remarks, and mark approved requests as paid. The workflow
+is persisted in PostgreSQL through an additive Prisma migration, protected by
+backend permissions and ownership checks, audited transactionally, and linked
+to employee notifications.
+
+The implemented status lifecycle is `DRAFT`, `SUBMITTED`, `APPROVED`,
+`REJECTED`, `PAID`, and `CANCELLED`. Resume upload, receipt attachments,
+external payment-provider integration, Redis/BullMQ, Socket.io, auto-allocation,
+SSO, and managed AWS deployment remain outside Phase 26.
+
+## Phase 27 implementation note (6 December 2026)
+
+The resume-upload requirement is now implemented through private employee
+document metadata, an injectable storage abstraction, and a local filesystem
+adapter. Employees can upload, list, download, replace, and delete their own
+PDF/DOCX resumes. Authorized Project Managers can read employee resumes,
+while Resource Managers and Administrators can manage them. L&D document
+access is denied.
+
+The implementation enforces a 5 MB limit, validates actual PDF/DOCX file
+signatures, protects storage keys against traversal and collisions, never
+stores binary content in PostgreSQL, never exposes public file URLs, and
+audits upload/download/replacement/deletion operations. The additive Prisma
+migration has not been executed in this phase. Redis/BullMQ, Socket.io,
+auto-allocation, SSO, S3, and managed AWS deployment remain outside Phase 27.
+
 ## Related documentation
 
 - [Project README](README.md)
@@ -377,3 +419,36 @@ Document this as a deliberate BRD structure where:
 - [Database and migration guide](docs/DATABASE.md)
 - [Security guide](docs/SECURITY.md)
 - [Planned deployment architecture](docs/DEPLOYMENT.md)
+
+## Phase 28 — Resource-request lifecycle completion
+
+Phase 28 completes the BRD customer-interview and expiry lifecycle. Resource
+requests now persist interview requirement, status, scheduled date and
+outcome with validated transitions. Submitted and approved requests can be
+expired automatically after the configured fulfilment grace period or by an
+authorized manual sweep; expiry preserves audit/history and prevents new
+allocations.
+
+## Phase 29 â€” L&D skill-gap analysis and learning recommendations
+
+Phase 29 implements the BRD learning-and-development requirement. The
+application compares employee skills and proficiency with skill demand from
+active resource requests, identifies missing and under-proficient skills, and
+returns a deterministic `LOW`, `MEDIUM`, or `HIGH` severity with a plain-text
+explanation. Career interests and domain experience provide additional
+context and can improve the suggested priority, but analysis does not modify
+employee proficiency.
+
+Learning & Development managers can assign a learning recommendation with a
+target proficiency, activity, provider, optional HTTPS resource URL,
+estimated hours, priority, target date, severity, explanation, and optional
+source request. Employees can accept, update progress, complete, or dismiss
+their own recommendation. The workflow is persisted through an additive
+Prisma migration, protected by backend permissions and ownership checks,
+audited transactionally, and linked to notifications. A partial unique index
+prevents duplicate active recommendations for the same employee and skill.
+
+The implemented status lifecycle is `RECOMMENDED`, `ACCEPTED`,
+`IN_PROGRESS`, `COMPLETED`, and `DISMISSED`. Automated learning-provider
+enrolment, certification issuance, Redis/BullMQ, Socket.io, auto-allocation,
+SSO, and managed AWS deployment remain outside Phase 29.

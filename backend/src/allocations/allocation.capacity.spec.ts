@@ -21,7 +21,10 @@ describe('AllocationService capacity and history', () => {
     shift: Shift.MORNING,
   };
 
-  function setup(existingAllocations: Array<{ allocationPercentage: number; startDate: Date; endDate: Date | null }> = []) {
+  function setup(
+    existingAllocations: Array<{ allocationPercentage: number; startDate: Date; endDate: Date | null }> = [],
+    requestStatus = 'APPROVED',
+  ) {
     const allocation = {
       id: 'allocation-1',
       employeeId: 'employee-1',
@@ -45,7 +48,7 @@ describe('AllocationService capacity and history', () => {
         findUnique: jest.fn().mockResolvedValue({
           id: 'request-1',
           projectId: 'project-1',
-          status: 'APPROVED',
+          status: requestStatus,
           dateRangeStart: new Date('2027-01-01'),
           dateRangeEnd: new Date('2027-02-01'),
         }),
@@ -122,6 +125,15 @@ describe('AllocationService capacity and history', () => {
       .rejects.toThrow('Employee allocation capacity would exceed 100%');
     expect(tx.allocation.create).not.toHaveBeenCalled();
     expect(tx.allocationHistory.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects new allocations for expired resource requests', async () => {
+    const { service, tx } = setup([], 'EXPIRED');
+
+    await expect(service.createAllocation(baseDto, actorId)).rejects.toThrow(
+      'Expired resource requests cannot receive new allocations',
+    );
+    expect(tx.allocation.create).not.toHaveBeenCalled();
   });
 
   it('permits non-overlapping allocations and rejects invalid dates or percentages', async () => {

@@ -40,6 +40,20 @@ export class NotificationResponseDto {
   allocationHistoryId: string | null;
 
   @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description: 'Related certification reimbursement UUID; null when not applicable',
+  })
+  certificationReimbursementId: string | null;
+
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description: 'Related learning recommendation UUID; null when not applicable',
+  })
+  learningRecommendationId: string | null;
+
+  @ApiProperty({
     type: String,
     format: 'date-time',
     nullable: true,

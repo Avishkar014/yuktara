@@ -18,6 +18,7 @@ import { AddMandatorySkillDto } from './add-mandatory-skill.dto';
 import { AddPreferredSkillDto } from './add-preferred-skill.dto';
 import { UpdateRequestSkillDto } from './update-request-skill.dto';
 import { UpdateRequestStatusDto } from './update-request-status.dto';
+import { UpdateResourceRequestInterviewDto } from './update-resource-request-interview.dto';
 import { RequirePermissions } from '../auth/require-permissions.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { AuthenticatedUser } from '../auth/auth.types';
@@ -39,6 +40,8 @@ import {
   ResourceRequestSkillRequirementDto,
   ResourceRequestSkillRemovalResponseDto,
   ResourceRequestStatusResponseDto,
+  ResourceRequestInterviewResponseDto,
+  ResourceRequestExpirySweepResponseDto,
 } from './resource-request-response.dto';
 
 @ApiTags('Resource Requests')
@@ -89,6 +92,21 @@ export class ResourceRequestController {
         canReadAll: this.canReadAll(user),
       },
     );
+  }
+
+  @RequirePermissions('requests.approve')
+  @Post('expire-overdue')
+  @ApiOperation({
+    summary: 'Expire eligible overdue resource requests (requires requests.approve)',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'The idempotent expiry sweep result.',
+    type: ResourceRequestExpirySweepResponseDto,
+  })
+  @ApiErrorResponses([401, 403])
+  async expireOverdueRequests(@CurrentUser() user: AuthenticatedUser) {
+    return this.resourceRequestService.expireOverdueRequests(user);
   }
 
   @RequirePermissions('requests.read')
@@ -148,6 +166,27 @@ export class ResourceRequestController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.resourceRequestService.updateResourceRequest(id, body, user);
+  }
+
+  @RequirePermissions('requests.manage')
+  @Patch(':id/interview')
+  @ApiOperation({
+    summary: 'Update the customer interview workflow for a resource request',
+  })
+  @ApiUuidParam('id', 'Resource request UUID')
+  @ApiBody({ type: UpdateResourceRequestInterviewDto })
+  @ApiResponse({
+    status: 200,
+    description: 'The updated resource request.',
+    type: ResourceRequestInterviewResponseDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404, 409])
+  async updateInterview(
+    @Param('id') id: string,
+    @Body() body: UpdateResourceRequestInterviewDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.resourceRequestService.updateInterview(id, body, user);
   }
 
   @RequirePermissions('requests.manage')

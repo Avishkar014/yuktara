@@ -63,6 +63,10 @@ validated before the Nest application starts.
 | `NODE_ENV` | Set to `production` in a production deployment |
 | `SWAGGER_ENABLED` | Swagger UI control; disabled by default in production |
 | `SWAGGER_PATH` | Swagger route; defaults to `api/docs` |
+| `DOCUMENT_STORAGE_PATH` | Optional private resume-storage directory; defaults to `storage/employee-documents` under the backend working directory |
+| `RESOURCE_REQUEST_EXPIRY_DAYS` | Optional grace period in days; defaults to `30` |
+| `RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED` | Enables the in-process expiry sweep; defaults to `true` outside tests |
+| `RESOURCE_REQUEST_EXPIRY_SWEEP_INTERVAL_MS` | Sweep interval; defaults to `3600000` and must be at least 60000 |
 
 Do not commit `.env` files or expose secret values.
 
@@ -92,8 +96,130 @@ See:
 - [Architecture](../ARCHITECTURE.md)
 - [Security guide](../docs/SECURITY.md)
 - [Deployment plan](../docs/DEPLOYMENT.md)
+- [Docker staging foundation](../docs/DOCKER.md)
 - [Database guide](../docs/DATABASE.md)
 - [Project README](../README.md)
+
+### Employee matching-data endpoints
+
+Employees can manage their own matching data with `employees.update.own`:
+
+- `POST /api/employees/me/domain-experience`
+- `PUT /api/employees/me/domain-experience/:experienceId`
+- `DELETE /api/employees/me/domain-experience/:experienceId`
+- `PUT /api/employees/me/preferences`
+
+Users with `employees.manage` can manage the same data for another employee
+through `POST`, `PUT`, and `DELETE` routes under `/api/employees/:id`.
+Domain experience accepts 0–80 years and an optional evidence/project
+reference. Preferences validate locations, domains, roles, and work-mode
+enum values. Writes are transactional and audited.
+
+Resource requests now accept `requiredDomain` and `preferredDomains`. The
+matching engine awards the 5-point domain and preference factors as
+explainable bonuses; neither factor can override mandatory skill,
+certification-validity, experience, or capacity rules.
+
+### Certification reimbursement endpoints
+
+Employees with `reimbursements.create` can manage their own requests:
+
+- `POST /api/certification-reimbursements`
+- `PUT /api/certification-reimbursements/:id`
+- `POST /api/certification-reimbursements/:id/submit`
+- `POST /api/certification-reimbursements/:id/cancel`
+- `GET /api/certification-reimbursements/my`
+- `GET /api/certification-reimbursements/:id`
+
+Learning & Development users with `reimbursements.review` can list and decide
+submitted requests. Users with `reimbursements.mark-paid` can mark an approved
+request as paid:
+
+- `GET /api/certification-reimbursements`
+- `POST /api/certification-reimbursements/:id/approve`
+- `POST /api/certification-reimbursements/:id/reject`
+- `POST /api/certification-reimbursements/:id/mark-paid`
+
+The request lifecycle is `DRAFT -> SUBMITTED -> APPROVED -> PAID`, with
+`REJECTED` and `CANCELLED` terminal branches. All writes are transactional and
+audited. Approval, rejection, and payment completion create employee
+notifications. Reviewers cannot decide their own employee request.
+
+### Employee resume/document endpoints
+
+Employees with `employees.update.own` can upload and manage their own
+resume. Employees with `employees.read.own` can list and download it:
+
+- `POST /api/employees/me/documents`
+- `GET /api/employees/me/documents`
+- `GET /api/employees/me/documents/:documentId/download`
+- `PUT /api/employees/me/documents/:documentId`
+- `DELETE /api/employees/me/documents/:documentId`
+
+Project Managers can list/download an employee resume with
+`employees.read.all`. Resource Managers and Administrators can additionally
+upload, replace, and delete another employee's resume with
+`employees.manage`. Learning & Development access is intentionally denied.
+
+Only PDF and DOCX files up to 5 MB are accepted. The server validates the
+filename extension, declared MIME type, and actual file signature. File
+contents are stored through the `DocumentStorage` abstraction outside
+PostgreSQL; API responses and audit values exclude raw storage paths/keys.
+
+### Resource-request interview and expiry endpoints
+
+- `PATCH /api/resource-requests/:id/interview` (`requests.manage`) advances
+  the customer-interview workflow and records an audit event.
+- `POST /api/resource-requests/expire-overdue` (`requests.approve`) runs the
+  idempotent expiry sweep and returns the expired request IDs.
+
+The scheduler uses `setInterval` without introducing Redis or BullMQ. It
+prevents overlapping sweeps, clears its timer on shutdown, and relies on
+conditional status updates so multiple API instances remain safe. Automatic
+history uses a nullable system actor; manual expiry records the authenticated
+actor.
+
+### Learning and skill-gap endpoints
+
+Users with `learning.recommendations.read` can analyze an employee against
+active resource-request skill requirements and list recommendations:
+
+- `GET /api/learning/skill-gaps/:employeeId`
+- `GET /api/learning/recommendations`
+- `GET /api/learning/recommendations/:id`
+
+The optional `resourceRequestId` query parameter narrows the analysis to one
+request. The service compares the highest requested minimum proficiency with
+the employee's current `EmployeeSkill` proficiency. Missing skills use level
+`0`; rejected, cancelled, and expired requests are excluded. The response
+contains a source request, target/current proficiency, severity, suggested
+priority, and an explanation that may include career-interest and
+domain-experience context. Analysis never changes employee proficiency.
+
+Users with `learning.recommendations.manage` can assign a recommendation:
+
+- `POST /api/learning/recommendations`
+
+The server recalculates the current proficiency and severity, rejects stale
+or mismatched client values, and prevents duplicate active recommendations
+for the same employee and skill. Active means `RECOMMENDED`, `ACCEPTED`, or
+`IN_PROGRESS`; a completed or dismissed recommendation permits a later
+assignment.
+
+Employees with `learning.recommendations.update-own` can manage only their
+own assigned recommendations:
+
+- `GET /api/learning/recommendations/my`
+- `GET /api/learning/recommendations/:id`
+- `PATCH /api/learning/recommendations/:id/status`
+
+The status lifecycle is `RECOMMENDED -> ACCEPTED -> IN_PROGRESS ->
+COMPLETED`, with `DISMISSED` available before completion. Completion sets
+progress to 100 percent. An `IN_PROGRESS` recommendation may also be saved
+with a new progress value without changing its status. Ownership, transitions, audit records, and
+notifications are enforced transactionally. Assignment creates an employee
+notification; status changes notify the employee and, when different, the
+assigning L&D user.
 
 ## Tests
 
@@ -110,7 +236,8 @@ against a shared or production database.
 
 ## Deployment status
 
-No Dockerfile, infrastructure-as-code, or deployment workflow is currently
-committed. The backend production build and runtime contract are implemented;
-the AWS staging topology is planned in
+The backend production Dockerfile and local Compose migration/startup
+foundation are implemented in
+[docs/DOCKER.md](../docs/DOCKER.md). Infrastructure-as-code, an image
+publication workflow, and the AWS staging topology remain planned in
 [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).

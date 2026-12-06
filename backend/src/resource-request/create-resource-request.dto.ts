@@ -1,5 +1,5 @@
-import { IsString, IsOptional, IsInt, IsPositive, IsEnum, IsIn, IsDate, Min, Max, IsNotEmpty, IsArray, ValidateNested } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsString, IsOptional, IsInt, IsPositive, IsEnum, IsIn, IsDate, Min, Max, IsNotEmpty, IsArray, ValidateNested, ArrayMaxSize, ArrayUnique, MinLength, MaxLength, IsBoolean } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
 import { RequestStatus, WorkMode, Shift } from '@prisma/client';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -75,6 +75,24 @@ export class CreateResourceRequestDto {
   @IsOptional()
   mandatoryCertificationName?: string;
 
+  @ApiPropertyOptional({ example: 'Banking and financial services' })
+  @IsString()
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @MinLength(2)
+  @MaxLength(100)
+  requiredDomain?: string;
+
+  @ApiPropertyOptional({ type: [String], maxItems: 10 })
+  @IsArray()
+  @IsOptional()
+  @ArrayMaxSize(10)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(100, { each: true })
+  preferredDomains?: string[];
+
   @ApiPropertyOptional({ enum: WorkMode, default: WorkMode.ON_SITE })
   @IsEnum(WorkMode)
   @IsOptional()
@@ -119,6 +137,14 @@ export class CreateResourceRequestDto {
   @IsDate()
   @IsOptional()
   expectedFulfillmentDate?: Date;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Whether a customer interview is required before fulfilment.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  interviewRequired?: boolean = false;
 
   @ApiPropertyOptional({ type: [MandatorySkillInput], description: 'Mandatory skill requirements' })
   @IsArray()

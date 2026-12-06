@@ -6,13 +6,17 @@ This document defines the planned first staging deployment for Yuktara.
 
 > **Implementation status**
 >
-> The AWS resources, containers, infrastructure-as-code, GitHub Actions
-> deployment workflow, and operational procedures described here are **planned
+> The AWS resources, infrastructure-as-code, GitHub Actions deployment
+> workflow, and managed operational procedures described here are **planned
 > and are not currently implemented in the repository**.
 >
 > The application code, production build commands, runtime environment
 > contract, PostgreSQL migration history, health endpoint, and CI workflows
 > described in this document do exist today.
+>
+> A local Docker and NGINX staging foundation now exists in
+> [DOCKER.md](DOCKER.md). It supports rehearsal but is not the AWS staging
+> deployment described in this plan.
 
 The deployment should be implemented only after the gaps in
 [Known implementation prerequisites](#known-implementation-prerequisites) are
@@ -133,8 +137,7 @@ copied from an example.
 
 ## Container and artifact requirements
 
-The repository does not currently contain a Dockerfile. The backend artifact
-must eventually be built with:
+The repository contains a backend Dockerfile that builds the artifact with:
 
 ```text
 Node.js 22.22.3
@@ -403,10 +406,8 @@ set is backward-compatible with the previous application version.
 
 ## Known implementation prerequisites
 
-Before this plan can be executed, the repository needs:
+Before this plan can be executed, the repository still needs:
 
-- a backend Dockerfile;
-- frontend hosting/edge configuration with SPA fallback;
 - infrastructure-as-code or reviewed platform configuration;
 - an ECS task definition and service configuration;
 - RDS provisioning, secret creation, and least-privilege IAM policies;
@@ -418,4 +419,6 @@ Before this plan can be executed, the repository needs:
   database integration suites.
 
 See [DATABASE.md](DATABASE.md), [SECURITY.md](SECURITY.md), and
-[ARCHITECTURE.md](../ARCHITECTURE.md) for supporting technical detail.
+[ARCHITECTURE.md](../ARCHITECTURE.md) for supporting technical detail. The
+implemented local container foundation is documented in
+[DOCKER.md](DOCKER.md).

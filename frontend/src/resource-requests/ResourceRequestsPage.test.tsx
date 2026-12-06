@@ -14,6 +14,10 @@ import {
 } from "../queries_resource/useCreateResourceRequest";
 import { useSyncResourceRequestSkills } from "../queries_resource/useSyncResourceRequestSkills";
 import { useUpdateResourceRequestStatus } from "../queries_resource/useUpdateResourceRequestStatus";
+import {
+  useExpireOverdueResourceRequests,
+  useUpdateResourceRequestInterview,
+} from "../queries_resource/useResourceRequestLifecycle";
 import type { ResourceRequest } from "../api/apiClient";
 
 vi.mock("../auth/AuthProvider", () => ({ useAuth: vi.fn() }));
@@ -29,6 +33,10 @@ vi.mock("../queries_resource/useCreateResourceRequest", async (importOriginal) =
 }));
 vi.mock("../queries_resource/useSyncResourceRequestSkills", () => ({ useSyncResourceRequestSkills: vi.fn() }));
 vi.mock("../queries_resource/useUpdateResourceRequestStatus", () => ({ useUpdateResourceRequestStatus: vi.fn() }));
+vi.mock("../queries_resource/useResourceRequestLifecycle", () => ({
+  useExpireOverdueResourceRequests: vi.fn(),
+  useUpdateResourceRequestInterview: vi.fn(),
+}));
 
 const baseRequest = {
   id: "request-1",
@@ -77,6 +85,8 @@ const mutation = { mutateAsync: vi.fn(), isPending: false };
 const createMutation = { mutateAsync: vi.fn(), isPending: false };
 const updateMutation = { mutateAsync: vi.fn(), isPending: false };
 const syncMutation = { mutateAsync: vi.fn(), isPending: false };
+const interviewMutation = { mutateAsync: vi.fn(), isPending: false };
+const expiryMutation = { mutateAsync: vi.fn(), isPending: false };
 
 function mockList(request: ResourceRequest = baseRequest) {
   vi.mocked(useResourceRequestsList).mockReturnValue({
@@ -129,10 +139,19 @@ describe("ResourceRequestsPage workflow", () => {
     vi.mocked(useCreateResourceRequest).mockReturnValue(createMutation as unknown as ReturnType<typeof useCreateResourceRequest>);
     vi.mocked(useUpdateResourceRequest).mockReturnValue(updateMutation as unknown as ReturnType<typeof useUpdateResourceRequest>);
     vi.mocked(useSyncResourceRequestSkills).mockReturnValue(syncMutation as unknown as ReturnType<typeof useSyncResourceRequestSkills>);
+    vi.mocked(useUpdateResourceRequestInterview).mockReturnValue(interviewMutation as unknown as ReturnType<typeof useUpdateResourceRequestInterview>);
+    vi.mocked(useExpireOverdueResourceRequests).mockReturnValue(expiryMutation as unknown as ReturnType<typeof useExpireOverdueResourceRequests>);
     mutation.mutateAsync.mockResolvedValue(baseRequest);
     createMutation.mutateAsync.mockResolvedValue(baseRequest);
     updateMutation.mutateAsync.mockResolvedValue(baseRequest);
     syncMutation.mutateAsync.mockResolvedValue(undefined);
+    interviewMutation.mutateAsync.mockResolvedValue(baseRequest);
+    expiryMutation.mutateAsync.mockResolvedValue({
+      expiredCount: 1,
+      expiredRequestIds: [baseRequest.id],
+      graceDays: 30,
+      cutoff: "2026-01-01T00:00:00.000Z",
+    });
   }, 20000);
 
   it("approves a submitted request without sending an actor id and renders persisted history", async () => {
@@ -181,6 +200,8 @@ describe("ResourceRequestsPage workflow", () => {
     await user.click(await screen.findByRole("option", { name: /Digital Harbor/ }));
     fireEvent.change(within(dialog).getByLabelText(/Start date/), { target: { value: "2026-02-01" } });
     fireEvent.change(within(dialog).getByLabelText(/End date/), { target: { value: "2026-12-31" } });
+    fireEvent.change(within(dialog).getByLabelText(/Required domain/), { target: { value: "Banking" } });
+    fireEvent.change(within(dialog).getByLabelText(/Preferred domains/), { target: { value: "Banking, Retail" } });
     await user.click(within(dialog).getByRole("button", { name: "Save draft" }));
 
     await waitFor(() => expect(createMutation.mutateAsync).toHaveBeenCalled());
@@ -190,6 +211,8 @@ describe("ResourceRequestsPage workflow", () => {
       dateRangeStart: "2026-02-01",
       dateRangeEnd: "2026-12-31",
       status: "DRAFT",
+      requiredDomain: "Banking",
+      preferredDomains: ["Banking", "Retail"],
     });
   }, 20000);
 
@@ -266,5 +289,33 @@ describe("ResourceRequestsPage workflow", () => {
       requestId: draft.id,
       mandatorySkills: [{ skillId: "skill-1", minimumProficiency: 4 }],
     }));
+  }, 10000);
+
+  it("records the customer interview requirement when creating a request", async () => {
+    const user = userEvent.setup();
+    render(<ResourceRequestsPage />);
+    await user.click(screen.getByRole("button", { name: "Create request" }));
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
+    await user.type(within(dialog).getByLabelText(/Request title/), "Interview role");
+    await user.click(within(dialog).getByLabelText(/Project/));
+    await user.click(await screen.findByRole("option", { name: /Digital Harbor/ }));
+    fireEvent.change(within(dialog).getByLabelText(/Start date/), { target: { value: "2026-02-01" } });
+    fireEvent.change(within(dialog).getByLabelText(/End date/), { target: { value: "2026-12-31" } });
+    await user.click(within(dialog).getByLabelText(/Customer interview required/));
+    await user.click(within(dialog).getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => expect(createMutation.mutateAsync).toHaveBeenCalled());
+    expect(createMutation.mutateAsync.mock.calls[0][0]).toMatchObject({
+      interviewRequired: true,
+    });
+  }, 20000);
+
+  it("runs the idempotent overdue expiry sweep for an authorized manager", async () => {
+    const user = userEvent.setup();
+    render(<ResourceRequestsPage />);
+    await user.click(screen.getByRole("button", { name: "Expire overdue" }));
+
+    await waitFor(() => expect(expiryMutation.mutateAsync).toHaveBeenCalled());
+    expect(await screen.findByText("1 overdue request(s) expired successfully.")).toBeInTheDocument();
   }, 10000);
 });

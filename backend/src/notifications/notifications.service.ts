@@ -28,6 +28,8 @@ export class NotificationsService {
           resourceRequestId: true,
           approvalHistoryId: true,
           allocationHistoryId: true,
+          certificationReimbursementId: true,
+          learningRecommendationId: true,
           readAt: true,
           createdAt: true,
         },

@@ -48,9 +48,11 @@ flowchart TB
     Prisma --> DB
 ```
 
-The edge components are a target architecture. The repository currently
-contains no Dockerfile, NGINX configuration, infrastructure-as-code, managed
-deployment script, or deployment workflow.
+The edge components are a target architecture. The repository now contains a
+local Docker and NGINX foundation, as described in
+[docs/DOCKER.md](docs/DOCKER.md), but it does not yet contain AWS
+infrastructure-as-code, a managed deployment script, or a deployment
+workflow.
 
 ## 2. Component responsibilities
 
@@ -108,6 +110,11 @@ the schema and committed migration history.
 
 Redis, BullMQ, Passport OAuth, MFA, Sentry, PostHog, Kubernetes, NGINX, and an
 application-level TLS listener are not implemented.
+
+Phase 27 adds a private employee-document subsystem. It uses a
+`DocumentStorage` abstraction with a local filesystem implementation. Resume
+bytes are not stored in PostgreSQL and the storage directory is not exposed by
+the frontend or a public API route.
 
 ## 4. Frontend/backend communication
 
@@ -230,14 +237,14 @@ User --< UserRole >-- Role --< RolePermission >-- Permission
 
 | Role | Effective permissions |
 |---|---|
-| `ADMIN` | All 17 canonical permissions |
+| `ADMIN` | All 24 canonical permissions |
 | `PROJECT_MANAGER` | `employees.read.all`, `skills.read`, `requests.read`, `requests.manage`, `allocations.read`, `allocations.initiate`, `projects.read`, `projects.manage` |
 | `RESOURCE_MANAGER` | `employees.read.all`, `employees.manage`, `skills.read`, `requests.read`, `requests.approve`, `allocations.read`, `allocations.initiate`, `allocations.manage`, `projects.read`, `projects.manage`, `analytics.read` |
-| `LEARNING_AND_DEVELOPMENT` | `employees.read.all`, `skills.read`, `skills.manage` |
-| `EMPLOYEE` | `employees.read.own`, `employees.update.own`, `skills.read`, `requests.read`, `allocations.read` |
+| `LEARNING_AND_DEVELOPMENT` | `employees.read.all`, `skills.read`, `skills.manage`, `reimbursements.read`, `reimbursements.review`, `reimbursements.mark-paid`, `learning.recommendations.read`, `learning.recommendations.manage` |
+| `EMPLOYEE` | `employees.read.own`, `employees.update.own`, `skills.read`, `requests.read`, `allocations.read`, `reimbursements.create`, `reimbursements.read`, `learning.recommendations.update-own` |
 
 The committed RBAC seed also retains `LEARNING_DEVELOPMENT` with the same
-three grants as `LEARNING_AND_DEVELOPMENT`. The canonical `ADMIN` permission
+eight grants as `LEARNING_AND_DEVELOPMENT`. The canonical `ADMIN` permission
 set is protected from ordinary permission edits.
 
 ### Guard behavior
@@ -284,6 +291,15 @@ score. Matching does not itself create an allocation. Persisted shortlist
 operations are separately permission-protected and also require an approved
 request.
 
+The 100-point weighting is active for every criterion. Domain experience
+contributes 5 points when an employee has a case-insensitive match for the
+request's required domain. Employee preference contributes up to 5 points by
+comparing only supplied preference dimensions (location, work mode, domain,
+and role) with corresponding request values. Missing or non-matching domain
+and preference data contributes a neutral zero bonus and never changes hard
+eligibility. Mandatory skills, certification validity, relevant experience,
+and capacity remain authoritative.
+
 ### Allocation lifecycle
 
 ```mermaid
@@ -311,6 +327,99 @@ Backend services enforce:
   `allocations.manage`;
 - state changes and allocation history are written transactionally.
 
+### Certification reimbursement lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> SUBMITTED
+    DRAFT --> CANCELLED
+    SUBMITTED --> APPROVED
+    SUBMITTED --> REJECTED
+    SUBMITTED --> CANCELLED
+    REJECTED --> CANCELLED
+    APPROVED --> PAID
+```
+
+Employees own request creation and draft updates. Submission is permitted
+only from `DRAFT`; cancellation is permitted from `DRAFT`, `SUBMITTED`, or
+`REJECTED`. L&D decisions are accepted only from `SUBMITTED`, and payment can
+be marked only after approval. A reviewer cannot decide a request belonging
+to their own employee profile. Mutations, audit records, and employee
+notifications are committed in the same transaction.
+
+### Employee resume lifecycle
+
+```mermaid
+flowchart LR
+    Upload[Validated PDF/DOCX upload] --> Stored[Private storage object]
+    Stored --> Metadata[EmployeeDocument metadata]
+    Metadata --> Download[Authorized authenticated download]
+    Metadata --> Replace[Replacement writes a new object and metadata key]
+    Replace --> Cleanup[Old object cleanup]
+    Metadata --> Delete[Deletion removes metadata]
+    Delete --> Cleanup
+```
+
+The backend permits one resume document per employee and document type.
+Upload and replacement validate extension, MIME type, actual file signature,
+and the 5 MB limit. Storage keys are generated UUID paths rather than user
+filenames. Replacement and deletion change or remove database metadata before
+the old object is cleaned, so stale references cannot authorize a download.
+Uploads, downloads, replacements, and deletions are audited without recording
+the raw storage key.
+
+### L&D skill-gap and learning recommendation lifecycle
+
+```mermaid
+flowchart LR
+    Demand[Approved or active resource-request skills] --> Compare[Compare with employee skills]
+    Compare --> Gap[Missing or under-proficient skill]
+    Gap --> Explain[Explain severity, demand source, career interest, and domain context]
+    Explain --> Assign[L&D assigns recommendation]
+    Assign --> Accept[Employee accepts]
+    Accept --> Progress[Employee records progress]
+    Progress --> Complete[Employee completes]
+    Assign --> Dismiss[Employee dismisses]
+```
+
+The skill-gap service compares the highest minimum proficiency requested for
+each skill against the employee's recorded `EmployeeSkill` proficiency. A
+missing skill is proficiency `0`; the service never writes a new proficiency
+record. Severity is deterministic:
+
+| Gap from current to target proficiency | Severity |
+|---|---|
+| No recorded skill, or a gap of at least 3 levels | `HIGH` |
+| Gap of 2 levels | `MEDIUM` |
+| Gap of 1 level | `LOW` |
+
+Rejected, cancelled, and expired resource requests are excluded from the
+analysis. Career interests and employee domain experience are presented as
+context and may improve the suggested priority, but they do not change
+severity or eligibility.
+
+```mermaid
+stateDiagram-v2
+    [*] --> RECOMMENDED
+    RECOMMENDED --> ACCEPTED
+    RECOMMENDED --> DISMISSED
+    ACCEPTED --> IN_PROGRESS
+    ACCEPTED --> DISMISSED
+    IN_PROGRESS --> COMPLETED
+    IN_PROGRESS --> DISMISSED
+    COMPLETED --> [*]
+    DISMISSED --> [*]
+```
+
+L&D managers can assign a recommendation only when the supplied current
+proficiency and severity still match the server-side calculation. Active
+recommendations are unique per employee and skill; a completed or dismissed
+record does not block a later recommendation. An in-progress employee may
+save a new progress percentage without changing the recommendation status.
+Employee status changes are
+ownership-protected, transactional, audited, and linked to notifications.
+
 ## 8. PostgreSQL and Prisma data architecture
 
 ### Model groups
@@ -318,9 +427,10 @@ Backend services enforce:
 | Domain | Prisma models |
 |---|---|
 | Identity and authorization | `User`, `Role`, `Permission`, `UserRole`, `RolePermission`, `RefreshSession` |
-| Workforce | `Employee`, `EmployeeSkill`, `Certification`, `Skill` |
+| Workforce | `Employee`, `EmployeeSkill`, `Certification`, `EmployeeDocument`, `EmployeeDomainExperience`, `EmployeePreference`, `Skill` |
 | Delivery | `Project`, `ResourceRequest`, `ResourceRequestSkill`, `Allocation`, `AllocationHistory`, `ResourceRequestShortlist` |
-| Workflow and communication | `ApprovalHistory`, `Notification` |
+| Workflow and communication | `ApprovalHistory`, `CertificationReimbursement`, `Notification` |
+| Learning | `LearningRecommendation` |
 | Compliance | `AuditLog`, `AuditRetentionPolicy` |
 
 ```mermaid
@@ -328,6 +438,15 @@ erDiagram
     Employee ||--o{ EmployeeSkill : has
     Skill ||--o{ EmployeeSkill : classifies
     Employee ||--o{ Certification : holds
+    Employee ||--o{ EmployeeDomainExperience : has
+    Employee ||--o| EmployeePreference : prefers
+    Employee ||--o{ EmployeeDocument : owns
+    Employee ||--o{ CertificationReimbursement : requests
+    User ||--o{ CertificationReimbursement : reviews
+    Employee ||--o{ LearningRecommendation : receives
+    Skill ||--o{ LearningRecommendation : develops
+    User ||--o{ LearningRecommendation : assigns
+    ResourceRequest ||--o{ LearningRecommendation : motivates
     Project ||--o{ ResourceRequest : requests
     ResourceRequest ||--o{ ResourceRequestSkill : specifies
     Skill ||--o{ ResourceRequestSkill : requires
@@ -376,9 +495,12 @@ The API is REST/JSON with a global `/api` prefix.
 | Health | `/api/health` |
 | Users and RBAC administration | `/api/users` |
 | Employees | `/api/employees` |
+| Employee resume documents | `/api/employees/me/documents` and `/api/employees/:employeeId/documents` |
 | Projects | `/api/projects` |
 | Resource requests and shortlists | `/api/resource-requests` |
 | Matching and allocations | `/api/allocations` |
+| Certification reimbursements | `/api/certification-reimbursements` |
+| Learning and development | `/api/learning` |
 | Skills | `/api/skills` |
 | Analytics | `/api/analytics` |
 | Notifications | `/api/notifications` |
@@ -473,9 +595,10 @@ test. There is no deployment workflow.
 
 ## 14. Current architectural limitations
 
-- The production edge, container runtime, hosting resources, deployment
-  workflow, and infrastructure-as-code are not implemented.
-- The frontend requires a hosting-layer SPA fallback and `/api` routing rule.
+- The AWS production edge, managed hosting resources, deployment workflow,
+  and infrastructure-as-code are not implemented.
+- The local NGINX container provides SPA fallback and `/api` routing, but the
+  final CloudFront/ALB routing configuration is still pending.
 - No database-aware readiness endpoint exists.
 - The API route tree is not versioned.
 - Failed-login backoff state is in-memory and instance-local.
@@ -486,6 +609,11 @@ test. There is no deployment workflow.
   are outside the repository.
 - There is no cache, queue, background worker, distributed rate limiter,
   service discovery, or autoscaling configuration.
+- Resume storage is currently local to one backend instance. A multi-instance
+  deployment requires an S3-compatible implementation or another shared
+  private store before horizontal scaling.
+- Local replacement/deletion cleanup is best-effort after the database state
+  change; orphan-object monitoring is not implemented.
 
 ## 15. Related documentation
 
@@ -495,3 +623,21 @@ test. There is no deployment workflow.
 - [Security guide](docs/SECURITY.md)
 - [Backend guide](backend/README.md)
 - [Frontend guide](frontend/README.md)
+
+## Resource-request lifecycle completion
+
+The customer-interview state is stored directly on `ResourceRequest`. The
+`PATCH /api/resource-requests/:id/interview` endpoint owns transitions,
+scheduled-date/outcome validation, authorization, and audit recording. A
+scheduled interview requires a date; passed and failed interviews require an
+outcome. The allowed lifecycle is `NOT_REQUIRED -> PENDING -> SCHEDULED ->
+PASSED|FAILED`, with `PENDING` also able to complete directly.
+
+Automatic expiry is an idempotent domain operation. Submitted and approved
+requests become expired after a configurable grace period beyond the expected
+fulfilment date (or request end date). Conditional status updates prevent
+double expiry under concurrent sweeps. Expiry writes approval history, an
+audit record, and requester/approver notifications. The in-process scheduler
+uses a non-overlapping interval and can be disabled when an external job
+runner is introduced. Expired requests are excluded from matching and are
+explicitly rejected by allocation creation.

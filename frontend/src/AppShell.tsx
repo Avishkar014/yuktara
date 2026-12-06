@@ -24,6 +24,7 @@ import {
   Person as PersonIcon,
   UploadFile as UploadFileIcon,
   AccountCircle as AccountCircleIcon,
+  Payments as PaymentsIcon,
 } from "@mui/icons-material";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "./auth/AuthProvider";
@@ -63,7 +64,8 @@ const navigationGroups: NavigationGroup[] = [
       { label: "My Skills and Certifications", path: "/my-profile?view=skills", icon: <LayersIcon fontSize="small" />, permissions: ["employees.update.own"], requiresEmployeeProfile: true },
       { label: "My Allocations", path: "/allocations", icon: <WorkIcon fontSize="small" />, permissions: ["allocations.read"] },
       { label: "My Availability", path: "/my-profile?view=availability", icon: <PersonIcon fontSize="small" />, permissions: ["employees.update.own"], requiresEmployeeProfile: true },
-      { label: "Learning Recommendations", path: "/skills-repository", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
+      { label: "Learning Recommendations", path: "/my-profile?view=learning", icon: <LayersIcon fontSize="small" />, permissions: ["learning.recommendations.update-own"], requiresEmployeeProfile: true },
+      { label: "Certification Reimbursements", path: "/my-reimbursements", icon: <PaymentsIcon fontSize="small" />, permissions: ["reimbursements.create"], requiresEmployeeProfile: true },
     ],
   },
   {
@@ -92,10 +94,11 @@ const navigationGroups: NavigationGroup[] = [
     label: "Learning & Development",
     roles: ["LEARNING_AND_DEVELOPMENT"],
     items: [
-      { label: "Skill Gap Analysis", path: "/employee-directory?view=skill-gap", icon: <InsightsIcon fontSize="small" />, permissions: ["employees.read.all"] },
-      { label: "Learning Recommendations", path: "/skills-repository", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
-      { label: "Training Plans", path: "/skills-repository?view=training-plans", icon: <LayersIcon fontSize="small" />, permissions: ["skills.read"] },
+      { label: "Skill Gap Analysis", path: "/learning", icon: <InsightsIcon fontSize="small" />, permissions: ["learning.recommendations.manage"] },
+      { label: "Learning Recommendations", path: "/learning?view=recommendations", icon: <LayersIcon fontSize="small" />, permissions: ["learning.recommendations.manage"] },
       { label: "Certification Reviews", path: "/employee-directory?view=certifications", icon: <PeopleIcon fontSize="small" />, permissions: ["employees.read.all"] },
+      { label: "Reimbursement Reviews", path: "/certification-reimbursements", icon: <PaymentsIcon fontSize="small" />, permissions: ["reimbursements.review"] },
+      { label: "Learning Workspace", path: "/learning", icon: <InsightsIcon fontSize="small" />, permissions: ["learning.recommendations.manage"] },
     ],
   },
   {
@@ -107,6 +110,7 @@ const navigationGroups: NavigationGroup[] = [
       { label: "Skill Catalogue Management", path: "/skills-repository?manage=true", icon: <LayersIcon fontSize="small" />, permissions: ["skills.manage"] },
       { label: "Organization Configuration", path: "/admin/users?view=organization", icon: <PeopleIcon fontSize="small" />, permissions: ["users.manage"] },
       { label: "Audit Management", path: "/audit-logs", icon: <HistoryIcon fontSize="small" />, permissions: ["audit.read"] },
+      { label: "Reimbursement Reviews", path: "/certification-reimbursements", icon: <PaymentsIcon fontSize="small" />, permissions: ["reimbursements.review"] },
     ],
   },
   {

@@ -34,6 +34,7 @@ const request = {
   allocationPercentage: 60, dateRangeStart: "2026-01-01", dateRangeEnd: "2026-06-30",
   status: "APPROVED", workMode: "REMOTE", location: "Pune", createdAt: "2026-01-01T00:00:00.000Z",
   project: { id: "project-1", name: "Digital Harbor" }, resourceRequestSkills: [],
+  interviewRequired: true, interviewStatus: "SCHEDULED", interviewScheduledAt: "2026-02-01T10:00:00.000Z",
 };
 const eligibleCandidate = {
   employee: { id: "employee-1", employeeNumber: "E-1", firstName: "Asha", lastName: "Patel", title: "Engineer", workMode: "REMOTE", availabilityPercentage: 80 },
@@ -42,6 +43,8 @@ const eligibleCandidate = {
   criteria: [
     { key: "mandatorySkill", label: "Mandatory skills", weight: 30, score: 30, eligible: true, available: true, explanation: "All mandatory skills meet the requested proficiency." },
     { key: "availability", label: "Availability", weight: 20, score: 20, eligible: true, available: true, explanation: "80% capacity is available for the requested period." },
+    { key: "domain", label: "Domain experience", weight: 5, score: 5, eligible: true, available: true, explanation: "Employee has experience in Banking." },
+    { key: "preference", label: "Employee preference", weight: 5, score: 2.5, eligible: true, available: true, explanation: "Matched preferences: location." },
   ],
 };
 const conflictedCandidate = {
@@ -116,11 +119,15 @@ describe("AllocationsPage workflow", () => {
     render(<AllocationsPage />);
     await selectRequest(user);
 
+    expect(screen.getByText("Customer interview: SCHEDULED")).toBeInTheDocument();
     expect(screen.getAllByText("Asha Patel").length).toBeGreaterThan(0);
     expect(screen.getByText(/Capacity conflict:/)).toBeInTheDocument();
     await user.click(screen.getAllByText("Why this match?")[0]);
     // Both candidate cards stay mounted in the DOM, so match across all of them.
     expect(screen.getAllByText(/All mandatory skills meet/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Matching bonuses").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Domain experience: 5/5").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Employee preference: 2.5/5").length).toBeGreaterThan(0);
   });
 
   it("persists an eligible candidate in the saved shortlist", async () => {

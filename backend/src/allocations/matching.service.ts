@@ -95,6 +95,17 @@ export class MatchingService {
         certifications: {
           select: { id: true, name: true, expiryDate: true, status: true },
         },
+        domainExperiences: {
+          select: { id: true, domain: true, yearsOfExperience: true },
+        },
+        preference: {
+          select: {
+            preferredLocations: true,
+            preferredWorkModes: true,
+            preferredDomains: true,
+            preferredRoles: true,
+          },
+        },
         allocations: {
           where: {
             status: { in: ['PENDING', 'CONFIRMED'] },
@@ -182,6 +193,53 @@ export class MatchingService {
         !employee.location ||
         employee.location.toLowerCase() === request.location.toLowerCase();
       const workModeMatch = employee.workMode === request.workMode;
+      const domainMatch = request.requiredDomain
+        ? employee.domainExperiences.some(
+            (experience) =>
+              experience.domain.toLowerCase() === request.requiredDomain!.toLowerCase(),
+          )
+        : false;
+      const preferenceComparisons: Array<{ label: string; matched: boolean }> = [];
+      const preference = employee.preference;
+      if (preference?.preferredLocations.length && request.location) {
+        preferenceComparisons.push({
+          label: 'location',
+          matched: preference.preferredLocations.some(
+            (location) => location.toLowerCase() === request.location.toLowerCase(),
+          ),
+        });
+      }
+      if (preference?.preferredWorkModes.length) {
+        preferenceComparisons.push({
+          label: 'work mode',
+          matched: preference.preferredWorkModes.includes(request.workMode),
+        });
+      }
+      if (preference?.preferredDomains.length && request.requiredDomain) {
+        preferenceComparisons.push({
+          label: 'domain',
+          matched: preference.preferredDomains.some(
+            (domain) => domain.toLowerCase() === request.requiredDomain!.toLowerCase(),
+          ),
+        });
+      }
+      if (preference?.preferredRoles.length && request.title) {
+        preferenceComparisons.push({
+          label: 'role',
+          matched: preference.preferredRoles.some(
+            (role) => role.toLowerCase() === request.title.toLowerCase(),
+          ),
+        });
+      }
+      const matchedPreferences = preferenceComparisons.filter((item) => item.matched);
+      const preferenceScore = preferenceComparisons.length
+        ? Math.round(
+            (matchedPreferences.length / preferenceComparisons.length) * 5 * 100,
+          ) / 100
+        : 0;
+      const preferenceExplanation = preferenceComparisons.length
+        ? `Matched preferences: ${matchedPreferences.map((item) => item.label).join(', ') || 'none'}. Compared ${preferenceComparisons.map((item) => item.label).join(', ')}.`
+        : 'No comparable employee preferences were supplied.';
 
       const criteria: MatchCriterion[] = [
         {
@@ -231,10 +289,14 @@ export class MatchingService {
           key: 'domain',
           label: 'Domain experience',
           weight: 5,
-          score: 0,
+          score: domainMatch ? 5 : 0,
           eligible: true,
-          available: false,
-          explanation: 'Domain experience is not stored in the current employee model.',
+          available: Boolean(request.requiredDomain),
+          explanation: !request.requiredDomain
+            ? 'No required domain was supplied.'
+            : domainMatch
+              ? `Employee has experience in ${request.requiredDomain}.`
+              : 'Employee has no matching domain experience.',
         },
         {
           key: 'locationWorkMode',
@@ -262,10 +324,10 @@ export class MatchingService {
           key: 'preference',
           label: 'Employee preference',
           weight: 5,
-          score: 0,
+          score: preferenceScore,
           eligible: true,
-          available: false,
-          explanation: 'Employee preferences are not stored in the current model.',
+          available: preferenceComparisons.length > 0,
+          explanation: preferenceExplanation,
         },
       ];
 

@@ -48,13 +48,61 @@ withCredentials = true
 - set it to an explicit public HTTPS API origin for an approved cross-origin
   deployment.
 
+Phase 25 adds employee-profile management for domain experience and preferred
+locations, work modes, domains, and roles. Resource-request create/edit
+forms now capture a required domain and preferred domains. Candidate matching
+results show the domain and preference contributions in a dedicated
+"Matching bonuses" section.
+
+Phase 26 adds the Certification Reimbursement workspace:
+
+- `/my-reimbursements` provides employee draft creation, draft editing,
+  submission, cancellation, status filtering, history, and request details;
+- `/certification-reimbursements` provides the L&D review queue, status
+  filters, approval/rejection remarks, approval, rejection, and mark-paid
+  actions.
+
+The views use the existing Material UI design system, Axios client, and
+TanStack Query cache. No additional UI library is introduced.
+
+Phase 27 adds private resume/document management to the employee profile:
+
+- employees can upload, replace, download, and delete their own PDF/DOCX
+  resume;
+- Project Managers can list and download employee resumes where permitted;
+- Resource Managers and Administrators can manage another employee's resume;
+- the UI displays filename, type, size, and upload date, with client-side
+  5 MB/type validation, upload progress, empty states, and error feedback.
+
+Downloads use authenticated blob responses. Resume files are never linked
+through public static URLs.
+
+Phase 29 adds the L&D learning workspace:
+
+- `/learning` is available to users with `learning.recommendations.manage`;
+- L&D users can select an active employee, inspect missing and
+  under-proficient skills, review severity and gap explanations, filter
+  recommendations, and assign a learning activity;
+- the employee profile contains a "My learning recommendations" section
+  with target proficiency, status, progress, explanation, and the permitted
+  accept, progress, complete, and dismiss actions.
+
+The learning UI uses the existing Material UI design system, Axios client,
+and TanStack Query cache. Recommendation assignment validates the activity,
+provider, estimated hours, and optional HTTPS resource URL in the browser;
+the backend remains authoritative for permissions, ownership, severity,
+duplicate prevention, and status transitions.
+
 The access token is held in memory. The refresh token is stored only in the
 backend's HTTP-only cookie, so API clients must continue to send credentials.
 
 ## Production hosting requirements
 
-The repository does not contain a production web-server or hosting
-configuration. The selected platform must:
+The local Docker foundation includes an unprivileged NGINX image that serves
+the Vite output, provides SPA fallback, and proxies `/api/*` to the backend.
+See [docs/DOCKER.md](../docs/DOCKER.md).
+
+The final managed hosting platform must still:
 
 - serve `frontend/dist`;
 - terminate HTTPS;
@@ -91,11 +139,20 @@ See:
 
 - [Architecture](../ARCHITECTURE.md)
 - [Security guide](../docs/SECURITY.md)
+- [Docker staging foundation](../docs/DOCKER.md)
 - [Project README](../README.md)
 - [Design system](../design-system.md)
 
 ## Deployment status
 
-The frontend build and runtime configuration are implemented. Hosting,
-edge-routing, artifact publication, and deployment automation remain pending
-implementation.
+The frontend production image and unprivileged NGINX runtime are implemented
+for local Compose staging rehearsal. See
+[docs/DOCKER.md](../docs/DOCKER.md). AWS hosting, artifact publication, and
+deployment automation remain pending implementation.
+
+## Resource-request lifecycle UI
+
+The Resource Requests workspace includes customer-interview status, scheduled
+date and outcome controls, an authorized overdue-expiry trigger, and expired
+request filtering. The Allocation Engine displays the selected request's
+interview requirement beside matching and shortlist workflows.

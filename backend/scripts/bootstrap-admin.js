@@ -35,6 +35,10 @@ const permissions = [
   'analytics.read',
   'audit.read',
   'users.manage',
+  'reimbursements.create',
+  'reimbursements.read',
+  'reimbursements.review',
+  'reimbursements.mark-paid',
 ];
 
 const rolePermissions = {
@@ -44,6 +48,8 @@ const rolePermissions = {
     'skills.read',
     'requests.read',
     'allocations.read',
+    'reimbursements.create',
+    'reimbursements.read',
   ],
   PROJECT_MANAGER: [
     'employees.read.all',
@@ -72,11 +78,17 @@ const rolePermissions = {
     'employees.read.all',
     'skills.read',
     'skills.manage',
+    'reimbursements.read',
+    'reimbursements.review',
+    'reimbursements.mark-paid',
   ],
   LEARNING_AND_DEVELOPMENT: [
     'employees.read.all',
     'skills.read',
     'skills.manage',
+    'reimbursements.read',
+    'reimbursements.review',
+    'reimbursements.mark-paid',
   ],
   ADMIN: permissions,
 };

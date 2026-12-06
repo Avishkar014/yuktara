@@ -283,6 +283,23 @@ export function AllocationsPage() {
             </TextField>
             {requestsQuery.isLoading && <LinearStatus text="Loading approved requests..." />}
             {requestsQuery.isError && <Alert severity="error" sx={{ mt: 2 }}>Approved requests are unavailable.</Alert>}
+            {selectedRequest && (
+              <Box sx={{ mt: 2, p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                  Customer interview: {selectedRequest.interviewStatus ?? "NOT_REQUIRED"}
+                </Typography>
+                {selectedRequest.interviewScheduledAt && (
+                  <Typography variant="body2" color="text.secondary">
+                    Scheduled: {formatDate(selectedRequest.interviewScheduledAt)}
+                  </Typography>
+                )}
+                {selectedRequest.interviewOutcome && (
+                  <Typography variant="body2" color="text.secondary">
+                    Outcome: {selectedRequest.interviewOutcome}
+                  </Typography>
+                )}
+              </Box>
+            )}
           </CardContent></Card>
           {requestId && <>
             {canShortlist && (
@@ -379,9 +396,10 @@ function MatchResults({ query, canInitiate, canShortlist, shortlistEntries, onTo
     const shortlistedEntry = shortlistEntries.find((entry) => entry.employeeId === candidate.employee.id);
     const shortlisted = Boolean(shortlistedEntry);
     const capacityConflict = candidate.criteria.find((criterion) => criterion.key === "availability" && !criterion.eligible);
+    const matchingBonuses = candidate.criteria.filter((criterion) => criterion.key === "domain" || criterion.key === "preference");
     return <Card key={candidate.employee.id} variant="outlined"><CardContent><Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { sm: "flex-start" } }}><Box><Typography sx={{ fontWeight: 800 }}>{candidate.employee.firstName} {candidate.employee.lastName}</Typography><Typography variant="body2" color="text.secondary">{candidate.employee.title ?? "Employee"} · {candidate.employee.workMode} · {candidate.capacityAvailable}% available</Typography>{shortlistedEntry?.notes && <Typography variant="body2" sx={{ mt: 0.5 }}>Shortlist note: {shortlistedEntry.notes}</Typography>}</Box><Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}><Chip label={`${candidate.score}%`} color={candidate.eligible ? "success" : "default"} size="small" />{shortlisted && <Chip label="Shortlisted" color="primary" size="small" />}{candidate.eligible && canShortlist && <><Button size="small" variant="outlined" onClick={() => onToggleShortlist(candidate)}>{shortlisted ? "Remove" : "Shortlist"}</Button>{shortlistedEntry && <Button size="small" onClick={() => onEditShortlistNote(shortlistedEntry)}>Edit note</Button>}</>}{candidate.eligible && canInitiate && <Button size="small" variant="contained" onClick={() => onAllocate(candidate)}>Allocate</Button>}</Stack></Stack>
       {capacityConflict && <Alert severity="warning" sx={{ mt: 1 }}><strong>Capacity conflict:</strong> {capacityConflict.explanation} Resolve overlapping allocations or select a candidate with sufficient capacity.</Alert>}
-      <Accordion disableGutters sx={{ mt: 1, boxShadow: "none", background: "transparent" }}><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography variant="body2">Why this match?</Typography></AccordionSummary><AccordionDetails sx={{ pt: 0 }}>{candidate.missingSkills.length > 0 && <Alert severity="warning" sx={{ mb: 1 }}>Mandatory requirements not met: {candidate.missingSkills.map((skill) => skill.skillName).join(", ")}</Alert>}{candidate.criteria.map((criterion) => <Stack key={criterion.key} direction="row" spacing={1} sx={{ mb: 0.5, alignItems: "flex-start" }}><Typography variant="body2" sx={{ minWidth: 150, fontWeight: 700 }}>{criterion.label}</Typography><Typography variant="body2" color="text.secondary">{criterion.score}/{criterion.weight} · {criterion.explanation}</Typography></Stack>)}</AccordionDetails></Accordion>
+      <Accordion disableGutters sx={{ mt: 1, boxShadow: "none", background: "transparent" }}><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography variant="body2">Why this match?</Typography></AccordionSummary><AccordionDetails sx={{ pt: 0 }}>{candidate.missingSkills.length > 0 && <Alert severity="warning" sx={{ mb: 1 }}>Mandatory requirements not met: {candidate.missingSkills.map((skill) => skill.skillName).join(", ")}</Alert>}<Box sx={{ mb: 1 }}><Typography variant="subtitle2">Matching bonuses</Typography><Stack direction="row" spacing={1} sx={{ mt: 0.5, flexWrap: "wrap", gap: 1 }}>{matchingBonuses.map((criterion) => <Chip key={criterion.key} size="small" color={criterion.score > 0 ? "primary" : "default"} label={`${criterion.label}: ${criterion.score}/${criterion.weight}`} />)}</Stack></Box>{candidate.criteria.map((criterion) => <Stack key={criterion.key} direction="row" spacing={1} sx={{ mb: 0.5, alignItems: "flex-start" }}><Typography variant="body2" sx={{ minWidth: 150, fontWeight: 700 }}>{criterion.label}</Typography><Typography variant="body2" color="text.secondary">{criterion.score}/{criterion.weight} · {criterion.explanation}</Typography></Stack>)}</AccordionDetails></Accordion>
     </CardContent></Card>;
   })}</Stack>;
 }

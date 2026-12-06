@@ -264,6 +264,11 @@ export class AllocationService {
           'Allocation project must match the resource request project',
         );
       }
+      if (request.status === 'EXPIRED') {
+        throw new BadRequestException(
+          'Expired resource requests cannot receive new allocations',
+        );
+      }
       if (request.status !== 'APPROVED') {
         throw new BadRequestException(
           'Only approved resource requests can be allocated',

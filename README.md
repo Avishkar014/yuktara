@@ -3,7 +3,9 @@
 Yuktara is an enterprise workforce intelligence and resource-allocation
 platform for project delivery organizations. It connects workforce data,
 project demand, resource requests, candidate matching, allocation decisions,
-and compliance history in one role-aware application.
+certification-cost reimbursement, private employee resume management, and
+L&D skill-gap analysis, learning recommendations, and compliance history in
+one role-aware application.
 
 The current repository contains a working frontend and backend, committed
 database migrations, automated tests, and GitHub Actions workflows. Deployment
@@ -39,13 +41,16 @@ security boundary.
 |---|---|
 | Authentication | Email/password login, short-lived JWT access tokens, rotating HTTP-only refresh cookie, logout, current-principal lookup |
 | Authorization | Database-backed roles and permissions, global JWT guard, global permission guard, role-aware frontend navigation and route guards |
-| Employee directory | Searchable/paginated directory, employee profiles, self-service profile updates, skills, certifications, activation/deactivation |
+| Employee directory | Searchable/paginated directory, employee profiles, self-service profile updates, skills, certifications, domain experience, matching preferences, activation/deactivation |
 | Bulk import | CSV/XLSX template, preview/validation, duplicate handling, processing, and downloadable reports |
 | Projects | Project creation, listing, retrieval, and update |
-| Resource requests | Request creation, lifecycle/status transitions, mandatory/preferred skills, approval history, fulfillment tracking |
-| Matching | Eligibility and scoring based on mandatory skills, experience, certification validity, and available capacity |
+| Resource requests | Request creation, lifecycle/status transitions, mandatory/preferred skills, customer-interview workflow, idempotent overdue expiry, approval history, fulfillment tracking |
+| Matching | Explainable 100-point scoring with mandatory skills, proficiency, availability, experience, domain, location/work mode, certification, and employee-preference bonuses |
 | Shortlisting | Persistent resource-request candidate shortlist with role-protected add/update/remove operations |
 | Allocations | Initiation, confirmation, release, completion, cancellation, capacity/date validation, and allocation history |
+| Certification reimbursements | Employee draft/submit/cancel workflow, L&D approval/rejection/payment tracking, notifications, and audit history |
+| Employee documents | Private PDF/DOCX resume upload, listing, authenticated download, replacement, deletion, ownership/RBAC checks, and audit history |
+| Learning and development | Explainable employee skill-gap analysis against active resource-request demand, severity ranking, learning-recommendation assignment, employee progress tracking, notifications, and audit history |
 | Analytics | Monthly utilization, workforce dashboard, and employee dashboard |
 | Notifications | User-scoped notifications, unread count, read/read-all operations, request and allocation lifecycle events |
 | Audit | Immutable audit records, audit queries, and per-entity retention-policy configuration |
@@ -62,14 +67,14 @@ security boundary.
 
 | Role | Effective permissions | Primary responsibilities |
 |---|---|---|
-| `ADMIN` | All 17 platform permissions | Manage users, roles, permissions, accounts, audit configuration, and all operational modules |
+| `ADMIN` | All 24 platform permissions | Manage users, roles, permissions, accounts, audit configuration, and all operational modules |
 | `PROJECT_MANAGER` | `employees.read.all`, `skills.read`, `requests.read`, `requests.manage`, `allocations.read`, `allocations.initiate`, `projects.read`, `projects.manage` | Manage projects and requests, review matches, shortlist candidates, and initiate allocations |
 | `RESOURCE_MANAGER` | `employees.read.all`, `employees.manage`, `skills.read`, `requests.read`, `requests.approve`, `allocations.read`, `allocations.initiate`, `allocations.manage`, `projects.read`, `projects.manage`, `analytics.read` | Approve requests, manage workforce records, control allocations, and access workforce analytics |
-| `LEARNING_AND_DEVELOPMENT` | `employees.read.all`, `skills.read`, `skills.manage` | Maintain the skill catalogue and review workforce capabilities |
-| `EMPLOYEE` | `employees.read.own`, `employees.update.own`, `skills.read`, `requests.read`, `allocations.read` | Maintain permitted personal-profile data and view relevant requests/allocations |
+| `LEARNING_AND_DEVELOPMENT` | `employees.read.all`, `skills.read`, `skills.manage`, `reimbursements.read`, `reimbursements.review`, `reimbursements.mark-paid`, `learning.recommendations.read`, `learning.recommendations.manage` | Maintain the skill catalogue, review certification reimbursements, analyze employee skill gaps, and assign learning recommendations |
+| `EMPLOYEE` | `employees.read.own`, `employees.update.own`, `skills.read`, `requests.read`, `allocations.read`, `reimbursements.create`, `reimbursements.read`, `learning.recommendations.update-own` | Maintain permitted personal-profile data, submit reimbursement requests, view relevant requests/allocations, and progress assigned learning |
 
 The legacy role name `LEARNING_DEVELOPMENT` remains in the committed RBAC seed
-with the same three grants as `LEARNING_AND_DEVELOPMENT` for backward
+with the same eight grants as `LEARNING_AND_DEVELOPMENT` for backward
 compatibility. Retiring it requires a separately reviewed data migration.
 
 ## Technology stack
@@ -137,10 +142,12 @@ architectural boundaries.
 - npm
 - PostgreSQL
 - A configured backend `.env` file
+- Docker Engine and Docker Compose v2 for the containerized staging rehearsal
 
-Docker, Docker Compose, NGINX, Redis, and Kubernetes are not required by the
-current local runtime and are not implemented as production deployment
-artifacts. The `infra/docker/nginx/` directory is only an empty scaffold.
+Docker is optional for direct local application development. It is required
+for the Compose staging rehearsal described in
+[docs/DOCKER.md](docs/DOCKER.md). Redis and Kubernetes are not required by the
+current implementation.
 
 ## Local development setup
 
@@ -165,10 +172,29 @@ REFRESH_COOKIE_NAME=yuktara_refresh
 CORS_ORIGINS="http://localhost:5173"
 COOKIE_SECURE=false
 TRUST_PROXY_HOPS=0
+DOCUMENT_STORAGE_PATH="./storage/employee-documents"
+RESOURCE_REQUEST_EXPIRY_DAYS=30
+RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED=true
+RESOURCE_REQUEST_EXPIRY_SWEEP_INTERVAL_MS=3600000
 ```
 
 Never commit `.env` files or place credentials in documentation, logs, build
 arguments, or container images.
+
+### Resource-request lifecycle
+
+Resource requests support a customer interview requirement with the states
+`NOT_REQUIRED`, `PENDING`, `SCHEDULED`, `PASSED`, and `FAILED`. Authorized
+request managers update the workflow through
+`PATCH /api/resource-requests/:id/interview`; invalid backward or terminal
+transitions are rejected and changes are audited.
+
+Submitted and approved requests automatically expire after a configurable
+30-day grace period beyond `expectedFulfillmentDate`, or beyond
+`dateRangeEnd` when no expected fulfilment date exists. The in-process sweep
+is safe to repeat and can be replaced by an external scheduler through
+`RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED=false`. Authorized Resource Managers
+can also run `POST /api/resource-requests/expire-overdue` manually.
 
 ### 2. Install dependencies
 
@@ -304,11 +330,15 @@ The production build runs `tsc -b && vite build` and writes static assets to
 
 ### Verification evidence
 
-The repository previously recorded successful local backend, frontend, RBAC,
-security, OpenAPI, and Prisma-validation checks as of December 5, 2026. Those
-results are historical evidence rather than a claim that checks were executed
-for the current documentation commit. Re-run the commands above before
-release.
+Phase 29 was validated locally on December 6, 2026 with successful backend
+unit, RBAC, security, OpenAPI, Prisma validation/generation, frontend test,
+frontend lint, backend build, and frontend production build checks. The
+backend unit suite completed with 45 passing suites and 245 passing tests;
+the frontend suite completed with 24 passing files and 128 passing tests.
+The frontend build retains the existing non-blocking bundle-size warning.
+The Phase 29 Prisma migration was authored but not executed. Re-run the
+commands above before each release because this evidence is not a substitute
+for CI, database migration verification, or deployment verification.
 
 ## CI status and workflows
 
@@ -339,9 +369,12 @@ All endpoints use the `/api` prefix.
 | Health | `/api/health` |
 | Users and RBAC | `/api/users` |
 | Employees | `/api/employees` |
+| Employee resume documents | `/api/employees/me/documents` and `/api/employees/:employeeId/documents` |
 | Projects | `/api/projects` |
 | Resource requests and shortlists | `/api/resource-requests` |
 | Matching and allocations | `/api/allocations` |
+| Certification reimbursements | `/api/certification-reimbursements` |
+| Learning and development | `/api/learning` |
 | Skills | `/api/skills` |
 | Analytics | `/api/analytics` |
 | Notifications | `/api/notifications` |
@@ -367,7 +400,10 @@ yuktara/
 |   |   |-- analytics/           # Workforce dashboards
 |   |   |-- audit/               # Immutable audit APIs and services
 |   |   |-- auth/                # JWT authentication, guards, and throttling
+|   |   |-- certification-reimbursements/ # Employee requests and L&D review workflow
+|   |   |-- employee-documents/      # Resume validation, private storage, and APIs
 |   |   |-- employees/           # Directory, self-service, and bulk import
+|   |   |-- learning/            # Skill-gap analysis and learning recommendations
 |   |   |-- notifications/       # User-scoped notifications
 |   |   |-- projects/            # Project management
 |   |   |-- resource-request/    # Request and approval workflow
@@ -385,14 +421,18 @@ yuktara/
 |   |   |-- allocations/         # Allocation workspace
 |   |   |-- api/                 # Axios clients and API contracts
 |   |   |-- auth/                # Session and route guards
+|   |   |-- certification-reimbursements/ # Employee and L&D reimbursement screens
 |   |   |-- employees/           # Directory and profile screens
+|   |   |-- learning/            # L&D workspace and employee recommendation views
 |   |   |-- pages/               # Role dashboard and forbidden page
 |   |   |-- projects/            # Project management
 |   |   |-- queries*/            # TanStack Query hooks
 |   |   |-- resource-requests/   # Request and approval workflow
 |   |   `-- skills-repository/   # Skill catalogue
 |   `-- package.json
-|-- infra/                      # Empty future-infrastructure scaffold
+|-- compose.staging.yaml        # Local Docker staging rehearsal
+|-- infra/                      # Reserved infrastructure workspace
+|-- docs/                       # Deployment, database, security, and Docker guides
 |-- .github/workflows/           # CI workflows
 |-- ARCHITECTURE.md
 |-- design-system.md
@@ -401,29 +441,48 @@ yuktara/
 
 ## Known limitations
 
-- No Dockerfile, production web-server configuration, infrastructure-as-code,
-  deployment workflow, or managed deployment script is committed.
-- No frontend hosting rule provides the required SPA fallback or `/api`
-  reverse proxy.
-- The only health endpoint is a process-level liveness probe; no
-  database-aware readiness endpoint exists.
+- The Docker and NGINX foundation is implemented locally, but AWS
+  infrastructure-as-code, a deployment workflow, artifact publication, and a
+  managed deployment script are not committed.
+- The application still has no dedicated database-aware readiness endpoint;
+  the Compose backend health check combines `/api/health` with a direct
+  PostgreSQL query.
 - The two database integration suites are excluded from normal CI because no
   disposable PostgreSQL service is configured.
 - Migrations have not been exercised in CI against a clean PostgreSQL
   database.
 - Failed-login backoff state is in-memory and therefore instance-local.
+- Resume storage currently uses a local filesystem volume. It is suitable for
+  a single backend instance and local rehearsal, but not for ephemeral or
+  independently scaled production workers. S3-compatible storage remains a
+  future implementation option behind the existing storage abstraction.
+- Storage cleanup failures after replacement/deletion can leave an unreferenced
+  local object; the database metadata remains authoritative and stale objects
+  are not downloadable.
 - JWTs do not currently declare explicit issuer/audience constraints.
 - Refresh-token rotation does not implement token-family reuse detection.
 - There is no centralized logging, metrics, tracing, error tracking,
   alerting, or automated backup/restore implementation in the repository.
 - The API does not expose a versioned route tree such as `/api/v1`.
+- Certification reimbursement records do not yet include invoice/receipt
+  uploads or integration with an external payment provider.
+- Learning recommendations are manually assigned and tracked; there is no
+  automated learning-provider enrolment, certification issuance, or
+  recommendation expiry policy.
 - Screenshots and live staging verification are not yet available.
 
 ## Deployment status
 
-**Staging deployment is not implemented.** The application is suitable for
-the next implementation phase, but it must not be exposed through an
-unreviewed edge, public database, or ad hoc production process.
+The Docker staging foundation is implemented: production-oriented backend and
+frontend images, unprivileged NGINX routing, a local PostgreSQL service, and
+a separately gated Prisma migration service are available for rehearsal.
+Employee resumes are stored in a dedicated named Docker volume rather than
+in PostgreSQL or public frontend assets.
+See [docs/DOCKER.md](docs/DOCKER.md).
+
+**The AWS staging deployment is not implemented.** The application must not be
+exposed through an unreviewed edge, public database, or ad hoc production
+process.
 
 The planned first staging deployment uses AWS ECS Fargate, an Application
 Load Balancer, CloudFront, Amazon RDS for PostgreSQL, Secrets Manager, and
@@ -435,6 +494,7 @@ procedure, and verification checklist are documented in
 
 - [Architecture](ARCHITECTURE.md)
 - [Deployment plan](docs/DEPLOYMENT.md)
+- [Docker staging foundation](docs/DOCKER.md)
 - [Database and migrations](docs/DATABASE.md)
 - [Security guide](docs/SECURITY.md)
 - [Backend guide](backend/README.md)

@@ -18,6 +18,8 @@ import { PermissionGuard } from "./auth/PermissionGuard";
 import { RoleDashboardPage } from "./pages/RoleDashboardPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { UserManagementPage } from "./admin/UserManagementPage";
+import { CertificationReimbursementsPage } from "./certification-reimbursements/CertificationReimbursementsPage";
+import { LearningWorkspacePage } from "./learning/LearningWorkspacePage";
 
 interface ErrorBoundaryProps { children: ReactNode }
 interface ErrorBoundaryState { hasError: boolean }
@@ -153,6 +155,30 @@ export default function App() {
                               requireEmployeeProfile
                             >
                               <EmployeeProfilePage selfService />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/my-reimbursements"
+                          element={
+                            <PermissionGuard anyOf={["reimbursements.create"]}>
+                              <CertificationReimbursementsPage />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/certification-reimbursements"
+                          element={
+                            <PermissionGuard anyOf={["reimbursements.review"]}>
+                              <CertificationReimbursementsPage reviewMode />
+                            </PermissionGuard>
+                          }
+                        />
+                        <Route
+                          path="/learning"
+                          element={
+                            <PermissionGuard anyOf={["learning.recommendations.manage"]}>
+                              <LearningWorkspacePage />
                             </PermissionGuard>
                           }
                         />

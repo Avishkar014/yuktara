@@ -11,6 +11,8 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AuditModule } from './audit/audit.module';
 import { UsersModule } from './users/users.module';
+import { CertificationReimbursementModule } from './certification-reimbursements/certification-reimbursement.module';
+import { LearningModule } from './learning/learning.module';
 
 @Module({
   imports: [
@@ -25,6 +27,8 @@ import { UsersModule } from './users/users.module';
     NotificationsModule,
     AuditModule,
     UsersModule,
+    CertificationReimbursementModule,
+    LearningModule,
   ],
   controllers: [HealthController],
 })

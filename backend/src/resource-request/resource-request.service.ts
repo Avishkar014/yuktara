@@ -8,16 +8,24 @@ import {
 import { Inject } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUser } from '../auth/auth.types';
-import { ApprovalAction, NotificationType, Prisma, RequestStatus } from '@prisma/client';
+import {
+  ApprovalAction,
+  InterviewStatus,
+  NotificationType,
+  Prisma,
+  RequestStatus,
+} from '@prisma/client';
 import { CreateResourceRequestDto } from './create-resource-request.dto';
 import { UpdateResourceRequestDto } from './update-resource-request.dto';
 import { AddMandatorySkillDto } from './add-mandatory-skill.dto';
 import { AddPreferredSkillDto } from './add-preferred-skill.dto';
 import { UpdateRequestSkillDto } from './update-request-skill.dto';
 import { UpdateRequestStatusDto } from './update-request-status.dto';
+import { UpdateResourceRequestInterviewDto } from './update-resource-request-interview.dto';
 import { validate } from 'class-validator';
 import { plainToInstance, classToPlain } from 'class-transformer';
 import { buildAuditRecord } from '../audit/audit-record';
+import { getResourceRequestExpiryDays } from '../common/runtime-config';
 
 @Injectable()
 export class ResourceRequestService {
@@ -190,6 +198,8 @@ export class ResourceRequestService {
         headcount: data.headcount,
         experienceRange: data.experienceRange,
         mandatoryCertificationName: data.mandatoryCertificationName,
+        requiredDomain: data.requiredDomain,
+        preferredDomains: data.preferredDomains ?? [],
         allocationPercentage: data.allocationPercentage,
         dateRangeStart: data.dateRangeStart,
         dateRangeEnd: data.dateRangeEnd ?? data.dateRangeStart,
@@ -200,6 +210,11 @@ export class ResourceRequestService {
         billingStatus: data.billingStatus,
         businessJustification: data.businessJustification,
         expectedFulfillmentDate: data.expectedFulfillmentDate,
+        interviewRequired: data.interviewRequired ?? false,
+        interviewStatus:
+          data.interviewRequired
+            ? InterviewStatus.PENDING
+            : InterviewStatus.NOT_REQUIRED,
         status: data.status,
         resourceRequestSkills: {
           create: [
@@ -393,6 +408,26 @@ export class ResourceRequestService {
         ...(data.mandatoryCertificationName !== undefined && {
           mandatoryCertificationName: data.mandatoryCertificationName,
         }),
+        ...(data.requiredDomain !== undefined && {
+          requiredDomain: data.requiredDomain,
+        }),
+        ...(data.preferredDomains !== undefined && {
+          preferredDomains: data.preferredDomains,
+        }),
+        ...(data.interviewRequired !== undefined && {
+          interviewRequired: data.interviewRequired,
+          interviewStatus:
+            data.interviewRequired &&
+            existing.interviewStatus === InterviewStatus.NOT_REQUIRED
+              ? InterviewStatus.PENDING
+              : data.interviewRequired
+                ? existing.interviewStatus
+                : InterviewStatus.NOT_REQUIRED,
+          ...(!data.interviewRequired && {
+            interviewScheduledAt: null,
+            interviewOutcome: null,
+          }),
+        }),
       },
       });
 
@@ -411,6 +446,254 @@ export class ResourceRequestService {
 
       return classToPlain(updated) as any;
     });
+  }
+
+  async updateInterview(
+    id: string,
+    data: UpdateResourceRequestInterviewDto,
+    actor: AuthenticatedUser,
+  ) {
+    if (!actor.permissions.includes('requests.manage')) {
+      throw new ForbiddenException(
+        'Permission "requests.manage" is required to update interview status',
+      );
+    }
+
+    const status = data.status;
+    const scheduledAt = data.scheduledAt;
+    const outcome = data.outcome?.trim() || null;
+
+    if (status === InterviewStatus.SCHEDULED && !scheduledAt) {
+      throw new BadRequestException(
+        'scheduledAt is required when interview status is SCHEDULED',
+      );
+    }
+    if (status !== InterviewStatus.SCHEDULED && scheduledAt) {
+      throw new BadRequestException(
+        'scheduledAt can only be provided when interview status is SCHEDULED',
+      );
+    }
+    if (
+      (status === InterviewStatus.PASSED || status === InterviewStatus.FAILED) &&
+      !outcome
+    ) {
+      throw new BadRequestException(
+        'outcome is required when an interview is marked as passed or failed',
+      );
+    }
+    if (
+      status !== InterviewStatus.PASSED &&
+      status !== InterviewStatus.FAILED &&
+      outcome
+    ) {
+      throw new BadRequestException(
+        'outcome can only be provided when an interview is passed or failed',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.resourceRequest.findUnique({
+        where: { id },
+      });
+      if (!existing) {
+        throw new NotFoundException('Resource request not found');
+      }
+
+      const allowedTargets: Record<InterviewStatus, InterviewStatus[]> = {
+        [InterviewStatus.NOT_REQUIRED]: [InterviewStatus.PENDING],
+        [InterviewStatus.PENDING]: [
+          InterviewStatus.SCHEDULED,
+          InterviewStatus.PASSED,
+          InterviewStatus.FAILED,
+        ],
+        [InterviewStatus.SCHEDULED]: [
+          InterviewStatus.PASSED,
+          InterviewStatus.FAILED,
+        ],
+        [InterviewStatus.PASSED]: [],
+        [InterviewStatus.FAILED]: [],
+      };
+
+      if (existing.interviewStatus === status) {
+        throw new ConflictException(`Interview status is already ${status}`);
+      }
+      if (!allowedTargets[existing.interviewStatus].includes(status)) {
+        throw new BadRequestException(
+          `Invalid interview status transition from ${existing.interviewStatus} to ${status}`,
+        );
+      }
+
+      const updated = await tx.resourceRequest.update({
+        where: { id },
+        data: {
+          interviewRequired: status !== InterviewStatus.NOT_REQUIRED,
+          interviewStatus: status,
+          interviewScheduledAt:
+            status === InterviewStatus.SCHEDULED ? scheduledAt : null,
+          interviewOutcome:
+            status === InterviewStatus.PASSED || status === InterviewStatus.FAILED
+              ? outcome
+              : null,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: buildAuditRecord({
+          entityType: 'RESOURCE_REQUEST',
+          entityId: id,
+          action: 'UPDATE_INTERVIEW',
+          actorId: actor.id,
+          actorDisplayName: actor.displayName,
+          before: {
+            interviewRequired: existing.interviewRequired,
+            interviewStatus: existing.interviewStatus,
+            interviewScheduledAt: existing.interviewScheduledAt,
+            interviewOutcome: existing.interviewOutcome,
+          },
+          after: {
+            interviewRequired: updated.interviewRequired,
+            interviewStatus: updated.interviewStatus,
+            interviewScheduledAt: updated.interviewScheduledAt,
+            interviewOutcome: updated.interviewOutcome,
+          },
+          metadata: { resourceRequestId: id },
+        }),
+      });
+
+      return classToPlain(updated) as any;
+    });
+  }
+
+  async expireOverdueRequests(actor?: AuthenticatedUser, now = new Date()) {
+    const graceDays = getResourceRequestExpiryDays();
+    const cutoff = new Date(now.getTime() - graceDays * 24 * 60 * 60 * 1000);
+    const eligible = await this.prisma.resourceRequest.findMany({
+      where: {
+        status: { in: [RequestStatus.SUBMITTED, RequestStatus.APPROVED] },
+        OR: [
+          { expectedFulfillmentDate: { lte: cutoff } },
+          {
+            expectedFulfillmentDate: null,
+            dateRangeEnd: { lte: cutoff },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        title: true,
+        requesterId: true,
+        status: true,
+        expectedFulfillmentDate: true,
+        dateRangeEnd: true,
+      },
+      orderBy: { id: 'asc' },
+    });
+
+    const expiredRequestIds: string[] = [];
+    const notificationRows: Prisma.NotificationCreateManyInput[] = [];
+
+    for (const request of eligible) {
+      const result = await this.prisma.$transaction(async (tx) => {
+        const updatedCount = await tx.resourceRequest.updateMany({
+          where: {
+            id: request.id,
+            status: request.status,
+            OR: [
+              { expectedFulfillmentDate: { lte: cutoff } },
+              {
+                expectedFulfillmentDate: null,
+                dateRangeEnd: { lte: cutoff },
+              },
+            ],
+          },
+          data: { status: RequestStatus.EXPIRED },
+        });
+        if (updatedCount.count !== 1) return null;
+
+        const history = await tx.approvalHistory.create({
+          data: {
+            resourceRequestId: request.id,
+            previousStatus: request.status,
+            newStatus: RequestStatus.EXPIRED,
+            action: ApprovalAction.EXPIRE,
+            actorId: actor?.id ?? null,
+            actorDisplayName: actor?.displayName ?? 'System',
+            actorEmail: actor?.email ?? 'system@yuktara.local',
+            comment: `Automatically expired after the ${graceDays}-day fulfilment grace period.`,
+          },
+        });
+
+        await tx.auditLog.create({
+          data: buildAuditRecord({
+            entityType: 'RESOURCE_REQUEST',
+            entityId: request.id,
+            action: ApprovalAction.EXPIRE,
+            actorId: actor?.id ?? null,
+            actorDisplayName: actor?.displayName ?? 'System',
+            before: { status: request.status },
+            after: { status: RequestStatus.EXPIRED },
+            justification: `Expired after ${graceDays} days beyond the fulfilment deadline.`,
+            metadata: {
+              approvalHistoryId: history.id,
+              graceDays,
+              cutoff: cutoff.toISOString(),
+              expectedFulfillmentDate: request.expectedFulfillmentDate,
+              dateRangeEnd: request.dateRangeEnd,
+              trigger: actor ? 'MANUAL' : 'AUTOMATIC',
+            },
+          }),
+        });
+
+        const recipientIds = await this.findExpiryRecipientIds(
+          tx,
+          request,
+          actor?.id,
+        );
+        return { historyId: history.id, recipientIds };
+      });
+
+      if (!result) continue;
+      expiredRequestIds.push(request.id);
+      result.recipientIds.forEach((userId) => {
+        notificationRows.push({
+          userId,
+          type: NotificationType.REQUEST_EXPIRED,
+          title: 'Resource request expired',
+          message: `"${request.title}" expired after the ${graceDays}-day fulfilment grace period.`,
+          resourceRequestId: request.id,
+          approvalHistoryId: result.historyId,
+        });
+      });
+    }
+
+    await this.createNotificationsBestEffort(notificationRows);
+    return {
+      expiredCount: expiredRequestIds.length,
+      expiredRequestIds,
+      graceDays,
+      cutoff: cutoff.toISOString(),
+    };
+  }
+
+  private async findExpiryRecipientIds(
+    tx: Prisma.TransactionClient,
+    request: { id: string; requesterId: string | null },
+    actorId?: string,
+  ) {
+    const recipients = new Set<string>();
+    if (request.requesterId) {
+      const requester = await tx.user.findUnique({
+        where: { id: request.requesterId },
+        select: { id: true, status: true },
+      });
+      if (requester?.status === 'ACTIVE') recipients.add(requester.id);
+    }
+
+    const approvers = await this.findApproverRecipientIds(tx);
+    approvers.forEach((id) => {
+      if (id !== actorId) recipients.add(id);
+    });
+    return Array.from(recipients);
   }
 
   async updateResourceRequestStatus(

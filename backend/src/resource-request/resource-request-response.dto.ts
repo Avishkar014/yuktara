@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   ApprovalAction,
+  InterviewStatus,
   RequestStatus,
   Shift,
   WorkMode,
@@ -102,6 +103,12 @@ export class ResourceRequestResponseDto {
   @ApiProperty({ nullable: true, example: 'AWS Solutions Architect' })
   mandatoryCertificationName: string | null;
 
+  @ApiProperty({ nullable: true, example: 'Banking and financial services' })
+  requiredDomain: string | null;
+
+  @ApiProperty({ type: [String] })
+  preferredDomains: string[];
+
   @ApiProperty({ example: 100, minimum: 1, maximum: 100 })
   allocationPercentage: number;
 
@@ -131,6 +138,18 @@ export class ResourceRequestResponseDto {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true, example: '2026-12-20T00:00:00.000Z' })
   expectedFulfillmentDate: string | null;
+
+  @ApiProperty({ example: false })
+  interviewRequired: boolean;
+
+  @ApiProperty({ enum: InterviewStatus, enumName: 'InterviewStatus' })
+  interviewStatus: InterviewStatus;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  interviewScheduledAt: string | null;
+
+  @ApiProperty({ nullable: true })
+  interviewOutcome: string | null;
 
   @ApiProperty({ enum: RequestStatus, enumName: 'RequestStatus' })
   status: RequestStatus;
@@ -187,7 +206,7 @@ export class ApprovalHistoryResponseDto {
   action: ApprovalAction;
 
   @ApiProperty({ format: 'uuid', example: 'a3bb189e-8bf9-3888-9912-ace4e6543002' })
-  actorId: string;
+  actorId: string | null;
 
   @ApiProperty({ example: 'Resource Manager' })
   actorDisplayName: string;
@@ -215,4 +234,20 @@ export class ResourceRequestStatusResponseDto extends ResourceRequestDetailRespo
 export class ResourceRequestSkillRemovalResponseDto {
   @ApiProperty({ example: true })
   success: boolean;
+}
+
+export class ResourceRequestInterviewResponseDto extends ResourceRequestResponseDto {}
+
+export class ResourceRequestExpirySweepResponseDto {
+  @ApiProperty({ example: 2 })
+  expiredCount: number;
+
+  @ApiProperty({ type: [String], format: 'uuid' })
+  expiredRequestIds: string[];
+
+  @ApiProperty({ example: 30 })
+  graceDays: number;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  cutoff: string;
 }

@@ -75,7 +75,183 @@ export type RequestStatus =
   | "CANCELLED"
   | "EXPIRED";
 
+export type InterviewStatus =
+  | "NOT_REQUIRED"
+  | "PENDING"
+  | "SCHEDULED"
+  | "PASSED"
+  | "FAILED";
+
 export type ResourceRequestCreateStatus = "DRAFT" | "SUBMITTED";
+
+export type CertificationReimbursementStatus =
+  | "DRAFT"
+  | "SUBMITTED"
+  | "APPROVED"
+  | "REJECTED"
+  | "PAID"
+  | "CANCELLED";
+
+export interface CertificationReimbursement {
+  id: string;
+  employeeId: string;
+  certificationName: string;
+  certificationProvider: string;
+  certificationDate: string;
+  requestedAmount: number;
+  currency: string;
+  justification: string;
+  status: CertificationReimbursementStatus;
+  reviewerId?: string | null;
+  reviewRemarks?: string | null;
+  submittedDate?: string | null;
+  reviewedDate?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  employee: {
+    id: string;
+    employeeNumber: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+  };
+  reviewer?: {
+    id: string;
+    displayName: string;
+    email: string;
+  } | null;
+}
+
+export interface CertificationReimbursementListResponse {
+  data: CertificationReimbursement[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface CertificationReimbursementFormData {
+  certificationName: string;
+  certificationProvider: string;
+  certificationDate: string;
+  requestedAmount: number;
+  currency: string;
+  justification: string;
+}
+
+export type SkillGapSeverity = "LOW" | "MEDIUM" | "HIGH";
+
+export type LearningRecommendationStatus =
+  | "RECOMMENDED"
+  | "ACCEPTED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "DISMISSED";
+
+export interface SkillGapSource {
+  resourceRequestId: string;
+  resourceRequestTitle: string;
+  projectName: string;
+  mandatory: boolean;
+  minimumProficiency: number;
+  requiredDomain?: string | null;
+}
+
+export interface SkillGap {
+  employeeId: string;
+  skillId: string;
+  skillName: string;
+  skillCategory: string;
+  currentProficiency: number;
+  targetProficiency: number;
+  proficiencyGap: number;
+  severity: SkillGapSeverity;
+  suggestedPriority: number;
+  explanation: string;
+  careerInterestAligned: boolean;
+  domainExperienceRelevant: boolean;
+  sources: SkillGapSource[];
+}
+
+export interface SkillGapAnalysis {
+  employeeId: string;
+  employeeName: string;
+  gaps: SkillGap[];
+  summary: {
+    high: number;
+    medium: number;
+    low: number;
+    total: number;
+  };
+}
+
+export interface LearningRecommendation {
+  id: string;
+  employeeId: string;
+  skillId: string;
+  currentProficiency: number;
+  targetProficiency: number;
+  recommendedActivity: string;
+  provider: string;
+  resourceUrl?: string | null;
+  estimatedHours: number;
+  priority: number;
+  progressPercentage: number;
+  status: LearningRecommendationStatus;
+  targetCompletionDate?: string | null;
+  gapSeverity: SkillGapSeverity;
+  gapExplanation: string;
+  sourceResourceRequestId?: string | null;
+  assignedById: string;
+  createdAt: string;
+  updatedAt: string;
+  employee: {
+    id: string;
+    employeeNumber: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+  };
+  skill: {
+    id: string;
+    name: string;
+    category: string;
+  };
+  assignedBy: {
+    id: string;
+    displayName: string;
+    email: string;
+  };
+  sourceResourceRequest?: {
+    id: string;
+    title: string;
+    project: { id: string; name: string };
+  } | null;
+}
+
+export interface LearningRecommendationListResponse {
+  data: LearningRecommendation[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface CreateLearningRecommendationData {
+  employeeId: string;
+  skillId: string;
+  currentProficiency: number;
+  targetProficiency: number;
+  recommendedActivity: string;
+  provider: string;
+  resourceUrl?: string;
+  estimatedHours: number;
+  priority: number;
+  targetCompletionDate?: string;
+  gapSeverity: SkillGapSeverity;
+  gapExplanation: string;
+  sourceResourceRequestId?: string;
+}
 
 // -----------------------------------------------------------------------------
 // Employee types
@@ -102,6 +278,52 @@ export interface Employee {
   updatedAt: string;
   skills?: EmployeeSkill[];
   certifications?: Certification[];
+  domainExperiences?: EmployeeDomainExperience[];
+  preference?: EmployeePreference | null;
+}
+
+export interface EmployeeDomainExperience {
+  id: string;
+  employeeId: string;
+  domain: string;
+  yearsOfExperience: number;
+  evidenceProjectReference?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeePreference {
+  id: string;
+  employeeId: string;
+  preferredLocations: string[];
+  preferredWorkModes: WorkMode[];
+  preferredDomains: string[];
+  preferredRoles: string[];
+}
+
+export interface CreateDomainExperienceDto {
+  domain: string;
+  yearsOfExperience: number;
+  evidenceProjectReference?: string;
+}
+
+export interface UpdateEmployeePreferenceDto {
+  preferredLocations?: string[];
+  preferredWorkModes?: WorkMode[];
+  preferredDomains?: string[];
+  preferredRoles?: string[];
+}
+
+export type EmployeeDocumentType = "RESUME";
+
+export interface EmployeeDocument {
+  id: string;
+  employeeId: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: number;
+  documentType: EmployeeDocumentType;
+  uploadedAt: string;
 }
 
 export interface EmployeeSkill {
@@ -307,6 +529,107 @@ export const employeeApi = {
     apiClient.put<Certification>(`/employees/me/certifications/${certId}`, data),
   removeMyCertification: (certId: string) =>
     apiClient.delete(`/employees/me/certifications/${certId}`),
+  addMyDomainExperience: (data: CreateDomainExperienceDto) =>
+    apiClient.post<EmployeeDomainExperience>("/employees/me/domain-experience", data),
+  updateMyDomainExperience: (experienceId: string, data: Partial<CreateDomainExperienceDto>) =>
+    apiClient.put<EmployeeDomainExperience>(`/employees/me/domain-experience/${experienceId}`, data),
+  removeMyDomainExperience: (experienceId: string) =>
+    apiClient.delete(`/employees/me/domain-experience/${experienceId}`),
+  updateMyPreference: (data: UpdateEmployeePreferenceDto) =>
+    apiClient.put<EmployeePreference>("/employees/me/preferences", data),
+  listMyDocuments: () =>
+    apiClient.get<EmployeeDocument[]>("/employees/me/documents"),
+  listEmployeeDocuments: (employeeId: string) =>
+    apiClient.get<EmployeeDocument[]>(`/employees/${employeeId}/documents`),
+  uploadMyDocument: (
+    file: File,
+    onUploadProgress?: (percent: number) => void,
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.post<EmployeeDocument>("/employees/me/documents", form, {
+      headers: { "Content-Type": "multipart/form-data" },
+      onUploadProgress: (event) => {
+        if (onUploadProgress && event.total) {
+          onUploadProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      },
+    });
+  },
+  uploadEmployeeDocument: (
+    employeeId: string,
+    file: File,
+    onUploadProgress?: (percent: number) => void,
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.post<EmployeeDocument>(
+      `/employees/${employeeId}/documents`,
+      form,
+      {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (event) => {
+          if (onUploadProgress && event.total) {
+            onUploadProgress(Math.round((event.loaded / event.total) * 100));
+          }
+        },
+      },
+    );
+  },
+  replaceMyDocument: (
+    documentId: string,
+    file: File,
+    onUploadProgress?: (percent: number) => void,
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.put<EmployeeDocument>(
+      `/employees/me/documents/${documentId}`,
+      form,
+      {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (event) => {
+          if (onUploadProgress && event.total) {
+            onUploadProgress(Math.round((event.loaded / event.total) * 100));
+          }
+        },
+      },
+    );
+  },
+  replaceEmployeeDocument: (
+    employeeId: string,
+    documentId: string,
+    file: File,
+    onUploadProgress?: (percent: number) => void,
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.put<EmployeeDocument>(
+      `/employees/${employeeId}/documents/${documentId}`,
+      form,
+      {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (event) => {
+          if (onUploadProgress && event.total) {
+            onUploadProgress(Math.round((event.loaded / event.total) * 100));
+          }
+        },
+      },
+    );
+  },
+  downloadMyDocument: (documentId: string) =>
+    apiClient.get<Blob>(`/employees/me/documents/${documentId}/download`, {
+      responseType: "blob",
+    }),
+  downloadEmployeeDocument: (employeeId: string, documentId: string) =>
+    apiClient.get<Blob>(
+      `/employees/${employeeId}/documents/${documentId}/download`,
+      { responseType: "blob" },
+    ),
+  deleteMyDocument: (documentId: string) =>
+    apiClient.delete(`/employees/me/documents/${documentId}`),
+  deleteEmployeeDocument: (employeeId: string, documentId: string) =>
+    apiClient.delete(`/employees/${employeeId}/documents/${documentId}`),
 
   addEmployeeSkill: (
     employeeId: string,
@@ -370,6 +693,20 @@ export const employeeApi = {
     apiClient.get<Certification[]>(
       `/employees/${employeeId}/certifications`
     ),
+  addEmployeeDomainExperience: (employeeId: string, data: CreateDomainExperienceDto) =>
+    apiClient.post<EmployeeDomainExperience>(`/employees/${employeeId}/domain-experience`, data),
+  updateEmployeeDomainExperience: (
+    employeeId: string,
+    experienceId: string,
+    data: Partial<CreateDomainExperienceDto>,
+  ) => apiClient.put<EmployeeDomainExperience>(
+    `/employees/${employeeId}/domain-experience/${experienceId}`,
+    data,
+  ),
+  removeEmployeeDomainExperience: (employeeId: string, experienceId: string) =>
+    apiClient.delete(`/employees/${employeeId}/domain-experience/${experienceId}`),
+  updateEmployeePreference: (employeeId: string, data: UpdateEmployeePreferenceDto) =>
+    apiClient.put<EmployeePreference>(`/employees/${employeeId}/preferences`, data),
 
   softDeleteEmployee: (id: string) =>
     apiClient.delete<Employee>(`/employees/${id}`),
@@ -404,6 +741,10 @@ export interface ResourceRequest {
   billingStatus?: string;
   businessJustification?: string;
   expectedFulfillmentDate?: string | null;
+  interviewRequired?: boolean;
+  interviewStatus?: InterviewStatus;
+  interviewScheduledAt?: string | null;
+  interviewOutcome?: string | null;
   status: RequestStatus;
   createdAt: string;
   project?: {
@@ -416,6 +757,8 @@ export interface ResourceRequest {
   resourceRequestSkills?: ResourceRequestSkill[];
   experienceRange?: string | null;
   mandatoryCertificationName?: string | null;
+  requiredDomain?: string | null;
+  preferredDomains?: string[];
 }
 
 export interface ResourceRequestShortlistEntry {
@@ -461,6 +804,9 @@ export interface ResourceRequestFormData {
   expectedFulfillmentDate?: string;
   mandatoryCertificationName?: string;
   experienceRange?: string;
+  requiredDomain?: string;
+  preferredDomains?: string[];
+  interviewRequired?: boolean;
   status: ResourceRequestCreateStatus;
   mandatorySkills?: {
     skillId: string;
@@ -488,6 +834,8 @@ export interface UpdateResourceRequestPayload {
   dateRangeEnd?: string;
   experienceRange?: string;
   mandatoryCertificationName?: string;
+  requiredDomain?: string;
+  preferredDomains?: string[];
   workMode?: WorkMode;
   shift?: Shift;
   location?: string;
@@ -495,6 +843,7 @@ export interface UpdateResourceRequestPayload {
   billingStatus?: string;
   businessJustification?: string;
   expectedFulfillmentDate?: string;
+  interviewRequired?: boolean;
 }
 
 export interface ResourceRequestListResponse {
@@ -509,6 +858,19 @@ export interface UpdateRequestStatusPayload {
   status: RequestStatus;
   comment?: string;
   rejectionReason?: string;
+}
+
+export interface UpdateResourceRequestInterviewPayload {
+  status: InterviewStatus;
+  scheduledAt?: string;
+  outcome?: string;
+}
+
+export interface ResourceRequestExpirySweepResult {
+  expiredCount: number;
+  expiredRequestIds: string[];
+  graceDays: number;
+  cutoff: string;
 }
 
 export interface ApprovalHistoryEntry {
@@ -866,6 +1228,20 @@ export const resourceRequestApi = {
       payload
     ),
 
+  updateInterview: (
+    requestId: string,
+    payload: UpdateResourceRequestInterviewPayload,
+  ) =>
+    apiClient.patch<ResourceRequest>(
+      `/resource-requests/${requestId}/interview`,
+      payload,
+    ),
+
+  expireOverdueRequests: () =>
+    apiClient.post<ResourceRequestExpirySweepResult>(
+      "/resource-requests/expire-overdue",
+    ),
+
   listShortlist: (requestId: string) =>
     apiClient.get<ResourceRequestShortlistEntry[]>(
       `/resource-requests/${requestId}/shortlist`
@@ -1014,6 +1390,58 @@ export const allocationApi = {
   cancel: (id: string) => apiClient.delete<Allocation>(`/allocations/${id}`),
 };
 
+export const certificationReimbursementApi = {
+  listMine: (status?: CertificationReimbursementStatus) =>
+    apiClient.get<CertificationReimbursementListResponse>(
+      "/certification-reimbursements/my",
+      { params: status ? { status } : undefined },
+    ),
+  listForReview: (status?: CertificationReimbursementStatus) =>
+    apiClient.get<CertificationReimbursementListResponse>(
+      "/certification-reimbursements",
+      { params: status ? { status } : undefined },
+    ),
+  get: (id: string) =>
+    apiClient.get<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}`,
+    ),
+  create: (data: CertificationReimbursementFormData) =>
+    apiClient.post<CertificationReimbursement>(
+      "/certification-reimbursements",
+      data,
+    ),
+  update: (
+    id: string,
+    data: Partial<CertificationReimbursementFormData>,
+  ) =>
+    apiClient.put<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}`,
+      data,
+    ),
+  submit: (id: string) =>
+    apiClient.post<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}/submit`,
+    ),
+  cancel: (id: string) =>
+    apiClient.post<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}/cancel`,
+    ),
+  approve: (id: string, reviewRemarks?: string) =>
+    apiClient.post<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}/approve`,
+      { reviewRemarks },
+    ),
+  reject: (id: string, reviewRemarks: string) =>
+    apiClient.post<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}/reject`,
+      { reviewRemarks },
+    ),
+  markPaid: (id: string) =>
+    apiClient.post<CertificationReimbursement>(
+      `/certification-reimbursements/${encodeURIComponent(id)}/mark-paid`,
+    ),
+};
+
 export const analyticsApi = {
   getWorkforceDashboard: (params: DashboardRange) =>
     apiClient.get<WorkforceDashboardResponse>("/analytics/workforce", { params }),
@@ -1075,6 +1503,8 @@ export interface InAppNotification {
   resourceRequestId: string | null;
   approvalHistoryId: string | null;
   allocationHistoryId: string | null;
+  certificationReimbursementId: string | null;
+  learningRecommendationId: string | null;
   readAt: string | null;
   createdAt: string;
 }
@@ -1224,4 +1654,45 @@ export const bulkImportApi = {
     apiClient.get<Blob>("/employees/bulk-import/template", {
       responseType: "blob",
     }),
+};
+
+export const learningApi = {
+  analyzeSkillGaps: (
+    employeeId: string,
+    resourceRequestId?: string,
+  ) =>
+    apiClient.get<SkillGapAnalysis>(
+      `/learning/skill-gaps/${encodeURIComponent(employeeId)}`,
+      { params: resourceRequestId ? { resourceRequestId } : undefined },
+    ),
+  listRecommendations: (params?: {
+    employeeId?: string;
+    skillId?: string;
+    status?: LearningRecommendationStatus;
+    severity?: SkillGapSeverity;
+    resourceRequestId?: string;
+  }) =>
+    apiClient.get<LearningRecommendationListResponse>(
+      "/learning/recommendations",
+      { params },
+    ),
+  listMyRecommendations: (status?: LearningRecommendationStatus) =>
+    apiClient.get<{ data: LearningRecommendation[] }>(
+      "/learning/recommendations/my",
+      { params: status ? { status } : undefined },
+    ),
+  createRecommendation: (data: CreateLearningRecommendationData) =>
+    apiClient.post<LearningRecommendation>(
+      "/learning/recommendations",
+      data,
+    ),
+  updateRecommendationStatus: (
+    id: string,
+    status: LearningRecommendationStatus,
+    progressPercentage?: number,
+  ) =>
+    apiClient.patch<LearningRecommendation>(
+      `/learning/recommendations/${encodeURIComponent(id)}/status`,
+      { status, progressPercentage },
+    ),
 };

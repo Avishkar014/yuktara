@@ -33,7 +33,7 @@ present even for commands that do not connect to the database, such as
 
 ## Schema organization
 
-The Prisma schema contains 21 models and eight enums.
+The Prisma schema contains 25 models and thirteen enums.
 
 ### Identity and authorization
 
@@ -53,6 +53,9 @@ The Prisma schema contains 21 models and eight enums.
 | `Employee` | Workforce identity, employment attributes, status, availability, and career interests |
 | `EmployeeSkill` | Employee-to-skill proficiency, experience, and primary-skill flag |
 | `Certification` | Employee certification, issue/expiry dates, level, and status |
+| `EmployeeDomainExperience` | Employee domain, years of experience, and optional evidence/project reference |
+| `EmployeePreference` | Preferred locations, work modes, domains, and roles for matching bonuses |
+| `EmployeeDocument` | Private employee resume metadata and storage key; binary content is not stored in PostgreSQL |
 | `Skill` | Managed skill catalogue entry |
 
 ### Delivery and allocation
@@ -60,7 +63,7 @@ The Prisma schema contains 21 models and eight enums.
 | Model | Purpose |
 |---|---|
 | `Project` | Project identity, customer, code, dates, and status |
-| `ResourceRequest` | Demand, date range, work mode, priority, status, and fulfillment date |
+| `ResourceRequest` | Demand, date range, work mode, required/preferred domains, priority, status, and fulfillment date |
 | `ResourceRequestSkill` | Mandatory/preferred skill requirement and minimum proficiency |
 | `ResourceRequestShortlist` | Persisted candidate shortlist for an approved request |
 | `Allocation` | Employee-to-request allocation, capacity, dates, status, and notes |
@@ -74,6 +77,8 @@ The Prisma schema contains 21 models and eight enums.
 | `Notification` | User-scoped request/allocation notification and read state |
 | `AuditLog` | Append-only audit record with actor, before/after values, correlation, and metadata |
 | `AuditRetentionPolicy` | Per-entity audit retention configuration |
+| `CertificationReimbursement` | Employee certification-cost request, amount, justification, workflow status, reviewer, remarks, and review timestamps |
+| `LearningRecommendation` | Employee skill gap, current/target proficiency, learning activity, provider, priority, progress, workflow status, severity, explanation, assigner, and optional source request |
 
 ### Enumerations
 
@@ -86,7 +91,14 @@ The Prisma schema contains 21 models and eight enums.
 - `CertificationLevel`: `INTERNAL`, `EXTERNAL`, `PROFESSIONAL`
 - `UserStatus`: `ACTIVE`, `INACTIVE`, `LOCKED`
 - `ApprovalAction`: request lifecycle actions
-- `NotificationType`: request and allocation notification types
+- `NotificationType`: request, allocation, certification-reimbursement, and
+  learning-recommendation notification types
+- `CertificationReimbursementStatus`: `DRAFT`, `SUBMITTED`, `APPROVED`,
+  `REJECTED`, `PAID`, `CANCELLED`
+- `EmployeeDocumentType`: `RESUME`
+- `SkillGapSeverity`: `LOW`, `MEDIUM`, `HIGH`
+- `LearningRecommendationStatus`: `RECOMMENDED`, `ACCEPTED`, `IN_PROGRESS`,
+  `COMPLETED`, `DISMISSED`
 
 ## Entity relationships
 
@@ -95,6 +107,15 @@ erDiagram
     Employee ||--o{ EmployeeSkill : has
     Skill ||--o{ EmployeeSkill : classifies
     Employee ||--o{ Certification : holds
+    Employee ||--o{ EmployeeDomainExperience : has
+    Employee ||--o| EmployeePreference : prefers
+    Employee ||--o{ EmployeeDocument : owns
+    Employee ||--o{ CertificationReimbursement : requests
+    User ||--o{ CertificationReimbursement : reviews
+    Employee ||--o{ LearningRecommendation : receives
+    Skill ||--o{ LearningRecommendation : develops
+    User ||--o{ LearningRecommendation : assigns
+    ResourceRequest ||--o{ LearningRecommendation : motivates
     Project ||--o{ ResourceRequest : requests
     ResourceRequest ||--o{ ResourceRequestSkill : specifies
     Skill ||--o{ ResourceRequestSkill : requires
@@ -146,6 +167,36 @@ The committed migrations are ordered by directory timestamp:
 | `20261201010000_add_user_rbac_permission` | Adds the user-administration permission |
 | `20261202000000_seed_complete_rbac_configuration` | Seeds canonical roles, permissions, and role-permission mappings |
 | `20261203000000_add_resource_request_shortlist` | Adds persistent candidate shortlists |
+| `20261206000000_add_employee_matching_data` | Adds employee domain experience, matching preferences, and resource-request domain requirements |
+| `20261206120000_add_certification_reimbursements` | Adds certification reimbursement records, workflow permissions, and related notifications |
+| `20261206130000_add_employee_documents` | Adds private resume metadata, constraints, indexes, and the employee document relation |
+| `20261206140000_add_resource_request_interview_and_expiry` | Adds customer-interview state, expiry deadline/indexes, and system expiry history support |
+| `20261206150000_add_learning_recommendations` | Adds skill-gap severity, learning recommendations, learning notifications, and learning permissions |
+
+The certification reimbursement migration is additive. It creates one new
+table and enum, adds a nullable notification relation, and seeds four
+permission keys without rewriting existing employee, notification, or audit
+records. Database checks require a positive amount, a three-letter
+uppercase currency, and a justification of at least ten characters.
+
+The employee-document migration is additive. It creates one enum and one
+table, a unique employee/document-type record, a unique storage key, an
+employee/upload-date index, and checks limiting file size to 5 MB and MIME
+type to PDF or DOCX. It does not store file bytes and does not rewrite
+existing employee or audit records.
+
+The learning-recommendation migration is additive. It creates two enums and
+one table, adds a nullable learning-recommendation relation to
+`Notification`, seeds three permission keys, and grants role-specific access.
+No employee skill, proficiency, resource request, or historical learning
+record is rewritten.
+
+The `LearningRecommendation_employeeId_skillId_active_key` partial unique
+index allows only one active recommendation for an employee/skill pair.
+Active states are `RECOMMENDED`, `ACCEPTED`, and `IN_PROGRESS`; terminal
+`COMPLETED` and `DISMISSED` records do not block a later recommendation.
+Database checks constrain proficiency to `0..5`, estimated hours to a
+positive integer, priority to `1..5`, and progress to `0..100`.
 
 The migration provider is locked to PostgreSQL in `migration_lock.toml`.
 
@@ -277,6 +328,44 @@ The audit trigger intentionally prevents updates and deletes. Database
 cleanup, restore, and cutover procedures must not attempt to remove audit
 rows through ordinary SQL.
 
+### Certification reimbursement adoption
+
+The reimbursement migration does not backfill existing records, so it does
+not require employee certification reconciliation. Before release, verify
+that the target PostgreSQL version supports the used enum and check-constraint
+operations and that the migration identity can create the new enum, table,
+foreign keys, indexes, constraints, permissions, and role mappings.
+
+The workflow stores monetary values as `Decimal(12,2)` and returns them as
+JSON numbers. Payment-provider records and receipt files are intentionally
+outside the current model.
+
+### Employee document adoption
+
+The employee-document migration has no employee backfill requirement, but the
+release must also provision a private durable `DOCUMENT_STORAGE_PATH` and
+ensure the migration identity can create the new enum, table, constraints,
+foreign key, and indexes. Database metadata and file bytes must be backed up
+as one recovery unit. A missing local file makes the corresponding metadata
+undownloadable until the file is restored; an orphaned file after a failed
+cleanup does not make stale metadata downloadable.
+
+### Learning recommendation adoption
+
+The learning-recommendation migration does not backfill recommendations or
+change employee proficiency. Before release, verify that the migration
+identity can create the two enums, table, checks, foreign keys, indexes,
+notification relation, permissions, and role mappings. Apply it with
+`prisma migrate deploy` only after the application artifact that consumes
+the new Prisma Client has been reviewed and the database backup/restore
+controls are confirmed.
+
+The partial unique index is a concurrency backstop for duplicate active
+recommendations. Application checks should continue to return a clear
+conflict before the database rejects a concurrent insert. No employee
+learning history is migrated, so there is no historical-state reconciliation
+requirement for the first release.
+
 ## Backup and recovery recommendations
 
 ### Backup controls
@@ -323,3 +412,32 @@ Restore into an isolated empty database and verify:
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the planned managed RDS and release
 workflow.
+
+## Resource-request interview and expiry migration
+
+The additive migration
+`20261206140000_add_resource_request_interview_and_expiry` introduces the
+`InterviewStatus` enum and the `interviewRequired`, `interviewStatus`,
+`interviewScheduledAt`, and `interviewOutcome` columns on `ResourceRequest`.
+It also makes `ApprovalHistory.actorId` nullable so system-generated expiry
+can retain visible lifecycle history without fabricating a user actor.
+
+The migration adds database checks limiting outcome length and ensuring a
+scheduled interview has a date while non-scheduled states do not. Indexes on
+request status and deadline columns support the expiry sweep. The migration
+must be applied with `prisma migrate deploy` during a controlled release; it
+has not been executed by the Phase 28 implementation.
+
+## Learning recommendation migration
+
+The additive migration
+`20261206150000_add_learning_recommendations` introduces the
+`SkillGapSeverity` and `LearningRecommendationStatus` enums and the
+`LearningRecommendation` table. It links each record to an employee and
+skill, the assigning user, and an optional source resource request. It also
+adds the notification relation and three permission keys.
+
+The active-recommendation partial unique index enforces one open learning
+plan per employee/skill while preserving completed and dismissed history.
+The migration must be applied with `prisma migrate deploy` during a
+controlled release; it has not been executed by the Phase 29 implementation.

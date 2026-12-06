@@ -19,6 +19,8 @@ import { AllocationService } from '../allocations/allocation.service';
 import { MatchingService } from '../allocations/matching.service';
 import { EmployeesController } from '../employees/employees.controller';
 import { EmployeesService } from '../employees/employees.service';
+import { EmployeeMatchingDataController } from '../employees/employee-matching-data.controller';
+import { EmployeeMatchingDataService } from '../employees/employee-matching-data.service';
 import { BulkImportService } from '../employees/bulk-import/bulk-import.service';
 import { SkillsController } from '../skills/skills.controller';
 import { SkillsService } from '../skills/skills.service';
@@ -28,6 +30,13 @@ import { AuditController } from '../audit/audit.controller';
 import { AuditService } from '../audit/audit.service';
 import { ResourceRequestShortlistController } from '../allocations/resource-request-shortlist.controller';
 import { ResourceRequestShortlistService } from '../allocations/resource-request-shortlist.service';
+import { CertificationReimbursementController } from '../certification-reimbursements/certification-reimbursement.controller';
+import { CertificationReimbursementService } from '../certification-reimbursements/certification-reimbursement.service';
+import { EmployeeDocumentController } from '../employee-documents/employee-document.controller';
+import { EmployeeDocumentService } from '../employee-documents/employee-document.service';
+import { LearningController } from '../learning/learning.controller';
+import { LearningService } from '../learning/learning.service';
+import { SkillGapService } from '../learning/skill-gap.service';
 
 const rolePermissions: Record<string, string[]> = {
   ADMIN: [
@@ -48,6 +57,13 @@ const rolePermissions: Record<string, string[]> = {
     'analytics.read',
     'audit.read',
     'users.manage',
+    'reimbursements.create',
+    'reimbursements.read',
+    'reimbursements.review',
+    'reimbursements.mark-paid',
+    'learning.recommendations.read',
+    'learning.recommendations.manage',
+    'learning.recommendations.update-own',
   ],
   PROJECT_MANAGER: [
     'employees.read.all',
@@ -76,6 +92,11 @@ const rolePermissions: Record<string, string[]> = {
     'employees.read.all',
     'skills.read',
     'skills.manage',
+    'reimbursements.read',
+    'reimbursements.review',
+    'reimbursements.mark-paid',
+    'learning.recommendations.read',
+    'learning.recommendations.manage',
   ],
   EMPLOYEE: [
     'employees.read.own',
@@ -83,6 +104,9 @@ const rolePermissions: Record<string, string[]> = {
     'skills.read',
     'requests.read',
     'allocations.read',
+    'reimbursements.create',
+    'reimbursements.read',
+    'learning.recommendations.update-own',
   ],
 };
 
@@ -123,10 +147,14 @@ describe('RBAC HTTP authorization', () => {
         ResourceRequestController,
         AllocationController,
         EmployeesController,
+        EmployeeMatchingDataController,
         SkillsController,
         AnalyticsController,
         AuditController,
         ResourceRequestShortlistController,
+        CertificationReimbursementController,
+        EmployeeDocumentController,
+        LearningController,
       ],
       providers: [
         JwtService,
@@ -173,6 +201,11 @@ describe('RBAC HTTP authorization', () => {
             getResourceRequest: resolves({ id: 'request-1' }),
             getApprovalHistory: resolves({ data: [] }),
             updateResourceRequest: resolves({ id: 'request-1' }),
+            updateInterview: resolves({ id: 'request-1' }),
+            expireOverdueRequests: resolves({
+              expiredCount: 0,
+              expiredRequestIds: [],
+            }),
             addMandatorySkill: resolves({ id: 'skill-1' }),
             updateRequestSkill: resolves({ id: 'skill-1' }),
             removeRequestSkill: resolves({ id: 'skill-1' }),
@@ -252,6 +285,15 @@ describe('RBAC HTTP authorization', () => {
           },
         },
         {
+          provide: EmployeeMatchingDataService,
+          useValue: {
+            createDomainExperience: resolves({ id: 'experience-1' }),
+            updateDomainExperience: resolves({ id: 'experience-1' }),
+            deleteDomainExperience: resolves(undefined),
+            updatePreference: resolves({ id: 'preference-1' }),
+          },
+        },
+        {
           provide: BulkImportService,
           useValue: {},
         },
@@ -289,6 +331,73 @@ describe('RBAC HTTP authorization', () => {
             removeCandidate: resolves({ success: true }),
           },
         },
+        {
+          provide: CertificationReimbursementService,
+          useValue: {
+            create: resolves({ id: 'reimbursement-1' }),
+            updateDraft: resolves({ id: 'reimbursement-1' }),
+            submit: resolves({ id: 'reimbursement-1' }),
+            cancel: resolves({ id: 'reimbursement-1' }),
+            listOwn: resolves({ data: [] }),
+            listForReview: resolves({ data: [] }),
+            get: resolves({ id: 'reimbursement-1' }),
+            approve: resolves({ id: 'reimbursement-1' }),
+            reject: resolves({ id: 'reimbursement-1' }),
+            markPaid: resolves({ id: 'reimbursement-1' }),
+          },
+        },
+        {
+          provide: EmployeeDocumentService,
+          useValue: {
+            upload: resolves({ id: 'document-1' }),
+            list: jest.fn(async (_employeeId: string, actor: AuthenticatedUser) => {
+              if (actor.roles.includes('LEARNING_AND_DEVELOPMENT')) {
+                throw new ForbiddenException(
+                  'You are not authorized to access employee documents',
+                );
+              }
+              return [];
+            }),
+            download: jest.fn(
+              async (
+                _employeeId: string,
+                _documentId: string,
+                actor: AuthenticatedUser,
+              ) => {
+                if (actor.roles.includes('LEARNING_AND_DEVELOPMENT')) {
+                  throw new ForbiddenException(
+                    'You are not authorized to access employee documents',
+                  );
+                }
+                return {
+                  document: {
+                    originalFilename: 'resume.pdf',
+                    mimeType: 'application/pdf',
+                  },
+                  content: Buffer.from('%PDF-test'),
+                };
+              },
+            ),
+            replace: resolves({ id: 'document-1' }),
+            remove: resolves({ success: true }),
+          },
+        },
+        {
+          provide: LearningService,
+          useValue: {
+            create: resolves({ id: 'recommendation-1' }),
+            list: resolves({ data: [] }),
+            listOwn: resolves({ data: [] }),
+            get: resolves({ id: 'recommendation-1' }),
+            updateStatus: resolves({ id: 'recommendation-1' }),
+          },
+        },
+        {
+          provide: SkillGapService,
+          useValue: {
+            analyze: resolves({ employeeId: 'employee-1', gaps: [] }),
+          },
+        },
       ],
     }).compile();
 
@@ -321,18 +430,32 @@ describe('RBAC HTTP authorization', () => {
     path: string,
     role?: string,
     body?: Record<string, unknown>,
+    multipart = false,
   ) => {
     const headers: Record<string, string> = {};
     if (role) {
       headers.Authorization = `Bearer ${await tokenFor(role)}`;
     }
+    let requestBody: BodyInit | undefined;
+    if (multipart) {
+      const form = new FormData();
+      form.append(
+        'file',
+        new Blob([Buffer.from('%PDF-test')], { type: 'application/pdf' }),
+        'resume.pdf',
+      );
+      requestBody = form;
+    } else if (body) {
+      requestBody = JSON.stringify(body);
+    }
+
     return fetch(`${baseUrl}${path}`, {
       method,
       headers: {
         ...headers,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(!multipart && body ? { 'Content-Type': 'application/json' } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: requestBody,
     });
   };
 
@@ -344,10 +467,16 @@ describe('RBAC HTTP authorization', () => {
     { method: 'POST', path: '/projects', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { name: 'Project' } },
     { method: 'GET', path: '/resource-requests', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'EMPLOYEE'] },
     { method: 'POST', path: '/resource-requests', allowed: ['ADMIN', 'PROJECT_MANAGER'], body: {} },
+    { method: 'PATCH', path: '/resource-requests/request-1/interview', allowed: ['ADMIN', 'PROJECT_MANAGER'], body: { status: 'PENDING' } },
+    { method: 'POST', path: '/resource-requests/expire-overdue', allowed: ['ADMIN', 'RESOURCE_MANAGER'] },
     { method: 'PATCH', path: '/resource-requests/request-1/status', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: { status: 'APPROVED' } },
     { method: 'GET', path: '/employees', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'LEARNING_AND_DEVELOPMENT', 'EMPLOYEE'] },
     { method: 'GET', path: '/employees/other-employee', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'LEARNING_AND_DEVELOPMENT'] },
     { method: 'GET', path: '/employees/me', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'POST', path: '/employees/me/domain-experience', allowed: ['ADMIN', 'EMPLOYEE'], body: { domain: 'Banking', yearsOfExperience: 5 } },
+    { method: 'PUT', path: '/employees/me/preferences', allowed: ['ADMIN', 'EMPLOYEE'], body: { preferredLocations: ['Bengaluru'] } },
+    { method: 'POST', path: '/employees/employee-1/domain-experience', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: { domain: 'Banking', yearsOfExperience: 5 } },
+    { method: 'PUT', path: '/employees/employee-1/preferences', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: { preferredLocations: ['Bengaluru'] } },
     { method: 'POST', path: '/employees', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: {} },
     { method: 'GET', path: '/allocations', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'EMPLOYEE'] },
     { method: 'GET', path: '/allocations/matches/request-1', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
@@ -362,16 +491,54 @@ describe('RBAC HTTP authorization', () => {
     { method: 'GET', path: '/analytics/employee', allowed: ['ADMIN', 'EMPLOYEE'] },
     { method: 'GET', path: '/skills', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'LEARNING_AND_DEVELOPMENT', 'EMPLOYEE'] },
     { method: 'POST', path: '/skills', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'], body: { name: 'Skill' } },
+    { method: 'POST', path: '/certification-reimbursements', allowed: ['ADMIN', 'EMPLOYEE'], body: {} },
+    { method: 'GET', path: '/certification-reimbursements/my', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'GET', path: '/certification-reimbursements', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'] },
+    { method: 'GET', path: '/certification-reimbursements/reimbursement-1', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT', 'EMPLOYEE'] },
+    { method: 'PUT', path: '/certification-reimbursements/reimbursement-1', allowed: ['ADMIN', 'EMPLOYEE'], body: {} },
+    { method: 'POST', path: '/certification-reimbursements/reimbursement-1/submit', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'POST', path: '/certification-reimbursements/reimbursement-1/cancel', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'POST', path: '/certification-reimbursements/reimbursement-1/approve', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'], body: {} },
+    { method: 'POST', path: '/certification-reimbursements/reimbursement-1/reject', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'], body: { reviewRemarks: 'Not eligible' } },
+    { method: 'POST', path: '/certification-reimbursements/reimbursement-1/mark-paid', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'] },
+    { method: 'POST', path: '/employees/me/documents', allowed: ['ADMIN', 'EMPLOYEE'], multipart: true },
+    { method: 'GET', path: '/employees/me/documents', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'GET', path: '/employees/me/documents/document-1/download', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'PUT', path: '/employees/me/documents/document-1', allowed: ['ADMIN', 'EMPLOYEE'], multipart: true },
+    { method: 'DELETE', path: '/employees/me/documents/document-1', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'POST', path: '/employees/employee-1/documents', allowed: ['ADMIN', 'RESOURCE_MANAGER'], multipart: true },
+    { method: 'GET', path: '/employees/employee-1/documents', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
+    { method: 'GET', path: '/employees/employee-1/documents/document-1/download', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
+    { method: 'PUT', path: '/employees/employee-1/documents/document-1', allowed: ['ADMIN', 'RESOURCE_MANAGER'], multipart: true },
+    { method: 'DELETE', path: '/employees/employee-1/documents/document-1', allowed: ['ADMIN', 'RESOURCE_MANAGER'] },
+    { method: 'GET', path: '/learning/skill-gaps/employee-1', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT', 'EMPLOYEE'] },
+    { method: 'GET', path: '/learning/recommendations/my', allowed: ['ADMIN', 'EMPLOYEE'] },
+    { method: 'GET', path: '/learning/recommendations', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'] },
+    { method: 'POST', path: '/learning/recommendations', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT'], body: {} },
+    { method: 'GET', path: '/learning/recommendations/recommendation-1', allowed: ['ADMIN', 'LEARNING_AND_DEVELOPMENT', 'EMPLOYEE'] },
+    { method: 'PATCH', path: '/learning/recommendations/recommendation-1/status', allowed: ['ADMIN', 'EMPLOYEE'], body: { status: 'ACCEPTED' } },
   ];
 
   it.each(cases)(
     '$method $path requires authentication and enforces role permissions',
-    async ({ method, path, allowed, body }) => {
-      const unauthenticated = await request(method, path, undefined, body);
+    async ({ method, path, allowed, body, multipart }) => {
+      const unauthenticated = await request(
+        method,
+        path,
+        undefined,
+        body,
+        multipart,
+      );
       expect(unauthenticated.status).toBe(401);
 
       for (const role of Object.keys(principals)) {
-        const response = await request(method, path, role, body);
+        const response = await request(
+          method,
+          path,
+          role,
+          body,
+          multipart,
+        );
         if (allowed.includes(role)) {
           expect(response.status).toBeLessThan(300);
         } else {

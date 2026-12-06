@@ -95,6 +95,8 @@ export function NotificationsMenu() {
     setAnchor(null);
     if (item.resourceRequestId) {
       navigate("/resource-requests");
+    } else if (item.certificationReimbursementId) {
+      navigate("/my-reimbursements");
     } else if (item.type.startsWith("ALLOCATION_")) {
       navigate("/allocations");
     }

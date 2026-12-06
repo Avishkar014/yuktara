@@ -23,6 +23,7 @@ vi.mock("@mui/icons-material", () => {
     Person: Icon,
     UploadFile: Icon,
     AccountCircle: Icon,
+    Payments: Icon,
   };
 });
 
@@ -91,6 +92,8 @@ describe("AppShell navigation", () => {
           "skills.read",
           "requests.read",
           "allocations.read",
+          "reimbursements.create",
+          "reimbursements.read",
         ],
       },
       logout: vi.fn(),
@@ -102,6 +105,8 @@ describe("AppShell navigation", () => {
             "skills.read",
             "requests.read",
             "allocations.read",
+            "reimbursements.create",
+            "reimbursements.read",
           ].includes(permission),
         ),
     } as unknown as ReturnType<typeof useAuth>);
@@ -172,12 +177,24 @@ describe("AppShell navigation", () => {
         displayName: "Learning and Development",
         employeeId: "employee-1",
         roles: ["LEARNING_DEVELOPMENT"],
-        permissions: ["employees.read.all", "skills.read", "skills.manage"],
+        permissions: [
+          "employees.read.all",
+          "skills.read",
+          "skills.manage",
+          "learning.recommendations.read",
+          "learning.recommendations.manage",
+        ],
       },
       logout: vi.fn(),
       hasPermission: (permissions: string[]) =>
         permissions.some((permission) =>
-          ["employees.read.all", "skills.read", "skills.manage"].includes(
+          [
+            "employees.read.all",
+            "skills.read",
+            "skills.manage",
+            "learning.recommendations.read",
+            "learning.recommendations.manage",
+          ].includes(
             permission,
           ),
         ),
@@ -211,6 +228,8 @@ describe("AppShell navigation", () => {
           "employees.read.all",
           "skills.read",
           "skills.manage",
+          "learning.recommendations.read",
+          "learning.recommendations.manage",
         ],
       },
       logout: vi.fn(),
@@ -224,6 +243,8 @@ describe("AppShell navigation", () => {
             "employees.read.all",
             "skills.read",
             "skills.manage",
+            "learning.recommendations.read",
+            "learning.recommendations.manage",
           ].includes(permission),
         ),
     } as unknown as ReturnType<typeof useAuth>);

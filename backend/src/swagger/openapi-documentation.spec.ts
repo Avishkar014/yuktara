@@ -89,8 +89,10 @@ describe('OpenAPI documentation', () => {
       'POST /api/auth/logout',
       'DELETE /api/employees/me/skills/{skillId}',
       'DELETE /api/employees/me/certifications/{certId}',
+      'DELETE /api/employees/me/domain-experience/{experienceId}',
       'DELETE /api/employees/{id}/skills/{skillId}',
       'DELETE /api/employees/{id}/certifications/{certId}',
+      'DELETE /api/employees/{id}/domain-experience/{experienceId}',
     ]);
     const missingSuccessResponses: string[] = [];
     const missingSuccessSchemas: string[] = [];
@@ -122,8 +124,8 @@ describe('OpenAPI documentation', () => {
 
     expect(missingSuccessResponses).toEqual([]);
     expect(missingSuccessSchemas).toEqual([]);
-    expect(Object.keys(document.paths)).toHaveLength(57);
-    expect(Object.keys(document.components?.schemas ?? {})).toHaveLength(127);
+    expect(Object.keys(document.paths)).toHaveLength(84);
+    expect(Object.keys(document.components?.schemas ?? {})).toHaveLength(158);
   });
 
   it('is disabled in production unless explicitly enabled', () => {

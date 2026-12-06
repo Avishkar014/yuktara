@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   Chip,
   CircularProgress,
   Container,
@@ -12,6 +13,7 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
   IconButton,
   List,
   ListItem,
@@ -33,6 +35,7 @@ import { useMemo, useState } from "react";
 import axios from "axios";
 import type {
   ProjectReference,
+  InterviewStatus,
   RequestStatus,
   ResourceRequest,
   ResourceRequestCreateStatus,
@@ -56,6 +59,10 @@ import { useResourceRequestDetail } from "../queries_resource/useResourceRequest
 import { useResourceRequestsList } from "../queries_resource/useResourceRequestsList";
 import { useSyncResourceRequestSkills } from "../queries_resource/useSyncResourceRequestSkills";
 import { useUpdateResourceRequestStatus } from "../queries_resource/useUpdateResourceRequestStatus";
+import {
+  useExpireOverdueResourceRequests,
+  useUpdateResourceRequestInterview,
+} from "../queries_resource/useResourceRequestLifecycle";
 
 const statusLabels: Record<RequestStatus, string> = {
   DRAFT: "Draft",
@@ -89,6 +96,22 @@ const shiftLabels: Record<Shift, string> = {
   NIGHT: "Night",
 };
 
+const interviewStatusLabels: Record<InterviewStatus, string> = {
+  NOT_REQUIRED: "Not required",
+  PENDING: "Pending",
+  SCHEDULED: "Scheduled",
+  PASSED: "Passed",
+  FAILED: "Failed",
+};
+
+const nextInterviewStatuses: Record<InterviewStatus, InterviewStatus[]> = {
+  NOT_REQUIRED: ["PENDING"],
+  PENDING: ["SCHEDULED", "PASSED", "FAILED"],
+  SCHEDULED: ["PASSED", "FAILED"],
+  PASSED: [],
+  FAILED: [],
+};
+
 interface SkillRequirementForm {
   rowId: string;
   skillId: string;
@@ -112,6 +135,9 @@ interface RequestFormState {
   expectedFulfillmentDate: string;
   experienceRange: string;
   mandatoryCertificationName: string;
+  requiredDomain: string;
+  preferredDomains: string;
+  interviewRequired: boolean;
   mandatorySkills: SkillRequirementForm[];
   preferredSkills: SkillRequirementForm[];
 }
@@ -135,6 +161,9 @@ const emptyForm = (): RequestFormState => ({
   expectedFulfillmentDate: "",
   experienceRange: "",
   mandatoryCertificationName: "",
+  requiredDomain: "",
+  preferredDomains: "",
+  interviewRequired: false,
   mandatorySkills: [],
   preferredSkills: [],
 });
@@ -193,6 +222,10 @@ function formFromRequest(request: ResourceRequest): RequestFormState {
     expectedFulfillmentDate: toDateInput(request.expectedFulfillmentDate),
     experienceRange: request.experienceRange ?? "",
     mandatoryCertificationName: request.mandatoryCertificationName ?? "",
+    requiredDomain: request.requiredDomain ?? "",
+    preferredDomains: (request.preferredDomains ?? []).join(", "),
+    interviewRequired:
+      request.interviewRequired ?? request.interviewStatus !== "NOT_REQUIRED",
     mandatorySkills: skills.filter((skill) => skill.mandatory).map(toRow),
     preferredSkills: skills.filter((skill) => !skill.mandatory).map(toRow),
   };
@@ -219,6 +252,9 @@ function toFormPayload(
     expectedFulfillmentDate: form.expectedFulfillmentDate || undefined,
     experienceRange: form.experienceRange.trim() || undefined,
     mandatoryCertificationName: form.mandatoryCertificationName.trim() || undefined,
+    requiredDomain: form.requiredDomain.trim() || undefined,
+    preferredDomains: form.preferredDomains.split(",").map((item) => item.trim()).filter(Boolean),
+    interviewRequired: form.interviewRequired,
     status,
     mandatorySkills: form.mandatorySkills.map((skill) => ({
       skillId: skill.skillId,
@@ -263,6 +299,12 @@ export function ResourceRequestsPage() {
   const [form, setForm] = useState<RequestFormState>(emptyForm);
   const [formErrors, setFormErrors] = useState<FieldErrors>({});
   const [formApiError, setFormApiError] = useState("");
+  const [interviewDraft, setInterviewDraft] = useState<{
+    requestId: string;
+    status: InterviewStatus;
+    date: string;
+    outcome: string;
+  }>({ requestId: "", status: "PENDING", date: "", outcome: "" });
   const canApprove = hasPermission(["requests.approve"]);
   const canManage = hasPermission(["requests.manage"]);
 
@@ -275,6 +317,8 @@ export function ResourceRequestsPage() {
   const createMutation = useCreateResourceRequest();
   const updateMutation = useUpdateResourceRequest();
   const syncMutation = useSyncResourceRequestSkills();
+  const interviewMutation = useUpdateResourceRequestInterview(selected?.id ?? "");
+  const expiryMutation = useExpireOverdueResourceRequests();
   const projectsQuery = useProjects(formOpen);
   const skillsQuery = useSkills(formOpen);
   const detailQuery = useResourceRequestDetail(editRequestId, {
@@ -285,10 +329,73 @@ export function ResourceRequestsPage() {
   const canEdit = canManage && ["DRAFT", "REJECTED"].includes(selected?.status ?? "");
   const formPending = createMutation.isPending || updateMutation.isPending || syncMutation.isPending || formStatusMutation.isPending;
 
+  const currentInterviewStatus = selected?.interviewStatus ?? "NOT_REQUIRED";
+  const defaultInterviewStatus =
+    nextInterviewStatuses[currentInterviewStatus][0] ?? currentInterviewStatus;
+  const interviewStatus =
+    interviewDraft.requestId === selected?.id
+      ? interviewDraft.status
+      : defaultInterviewStatus;
+  const interviewDate =
+    interviewDraft.requestId === selected?.id
+      ? interviewDraft.date
+      : toDateInput(selected?.interviewScheduledAt);
+  const interviewOutcome =
+    interviewDraft.requestId === selected?.id
+      ? interviewDraft.outcome
+      : selected?.interviewOutcome ?? "";
+
   const selectedSkillIds = useMemo(() => new Set([
     ...form.mandatorySkills.map((skill) => skill.skillId),
     ...form.preferredSkills.map((skill) => skill.skillId),
   ]), [form.mandatorySkills, form.preferredSkills]);
+
+  const saveInterview = async () => {
+    if (!selected) return;
+    setActionError("");
+    if (interviewStatus === "SCHEDULED" && !interviewDate) {
+      setActionError("Interview date is required for a scheduled interview.");
+      return;
+    }
+    if (
+      ["PASSED", "FAILED"].includes(interviewStatus) &&
+      !interviewOutcome.trim()
+    ) {
+      setActionError(
+        "Interview outcome is required for a passed or failed interview.",
+      );
+      return;
+    }
+    try {
+      await interviewMutation.mutateAsync({
+        status: interviewStatus,
+        scheduledAt:
+          interviewStatus === "SCHEDULED" ? interviewDate : undefined,
+        outcome: ["PASSED", "FAILED"].includes(interviewStatus)
+          ? interviewOutcome.trim()
+          : undefined,
+      });
+      setSuccessMessage(
+        `Interview status updated to ${interviewStatusLabels[interviewStatus]}.`,
+      );
+    } catch (error) {
+      setActionError(apiErrorMessage(error));
+    }
+  };
+
+  const runExpirySweep = async () => {
+    setActionError("");
+    try {
+      const result = await expiryMutation.mutateAsync();
+      setSuccessMessage(
+        result.expiredCount === 0
+          ? "No eligible overdue requests were found."
+          : `${result.expiredCount} overdue request(s) expired successfully.`,
+      );
+    } catch (error) {
+      setActionError(apiErrorMessage(error));
+    }
+  };
 
   const openAction = (action: "approve" | "reject" | "cancel") => {
     setActionError("");
@@ -445,6 +552,9 @@ export function ResourceRequestsPage() {
         expectedFulfillmentDate: payload.expectedFulfillmentDate,
         experienceRange: payload.experienceRange,
         mandatoryCertificationName: payload.mandatoryCertificationName,
+        requiredDomain: payload.requiredDomain,
+        preferredDomains: payload.preferredDomains,
+        interviewRequired: payload.interviewRequired,
       };
       await updateMutation.mutateAsync({ id: editRequestId, data: baseData });
       await syncMutation.mutateAsync({
@@ -489,6 +599,15 @@ export function ResourceRequestsPage() {
             {Object.entries(statusLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
           </TextField>
           {canManage && <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Create request</Button>}
+          {canApprove && (
+            <Button
+              variant="outlined"
+              onClick={() => void runExpirySweep()}
+              disabled={expiryMutation.isPending}
+            >
+              {expiryMutation.isPending ? "Checking..." : "Expire overdue"}
+            </Button>
+          )}
         </Stack>
       </Stack>
 
@@ -512,6 +631,91 @@ export function ResourceRequestsPage() {
                   <StatusChip status={selected.status} />
                 </Stack>
                 <Divider sx={{ my: 2 }} />
+                <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                  Customer interview
+                </Typography>
+                <Stack direction="row" spacing={1} sx={{ mt: 1, mb: 1, alignItems: "center" }}>
+                  <Chip
+                    label={interviewStatusLabels[selected.interviewStatus ?? "NOT_REQUIRED"]}
+                    color={
+                      selected.interviewStatus === "FAILED"
+                        ? "error"
+                        : selected.interviewStatus === "PASSED"
+                          ? "success"
+                          : "info"
+                    }
+                    size="small"
+                  />
+                  {selected.interviewScheduledAt && (
+                    <Typography variant="body2" color="text.secondary">
+                      Scheduled: {formatDate(selected.interviewScheduledAt)}
+                    </Typography>
+                  )}
+                </Stack>
+                {selected.interviewOutcome && (
+                  <Typography variant="body2" sx={{ mb: 1 }}>
+                    Outcome: {selected.interviewOutcome}
+                  </Typography>
+                )}
+                {canManage && nextInterviewStatuses[selected.interviewStatus ?? "NOT_REQUIRED"].length > 0 && (
+                  <Stack spacing={1.5} sx={{ mb: 2 }}>
+                    <TextField
+                      select
+                      size="small"
+                      label="Interview status"
+                      value={interviewStatus}
+                      onChange={(event) => setInterviewDraft({
+                        requestId: selected.id,
+                        status: event.target.value as InterviewStatus,
+                        date: interviewDate,
+                        outcome: interviewOutcome,
+                      })}
+                    >
+                      {nextInterviewStatuses[selected.interviewStatus ?? "NOT_REQUIRED"].map((status) => (
+                        <MenuItem key={status} value={status}>
+                          {interviewStatusLabels[status]}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    {interviewStatus === "SCHEDULED" && (
+                      <TextField
+                        type="date"
+                        size="small"
+                        label="Interview date"
+                        value={interviewDate}
+                        onChange={(event) => setInterviewDraft({
+                          requestId: selected.id,
+                          status: interviewStatus,
+                          date: event.target.value,
+                          outcome: interviewOutcome,
+                        })}
+                        slotProps={{ inputLabel: { shrink: true } }}
+                      />
+                    )}
+                    {["PASSED", "FAILED"].includes(interviewStatus) && (
+                      <TextField
+                        multiline
+                        minRows={2}
+                        size="small"
+                        label="Interview outcome"
+                        value={interviewOutcome}
+                        onChange={(event) => setInterviewDraft({
+                          requestId: selected.id,
+                          status: interviewStatus,
+                          date: interviewDate,
+                          outcome: event.target.value,
+                        })}
+                      />
+                    )}
+                    <Button
+                      variant="outlined"
+                      onClick={() => void saveInterview()}
+                      disabled={interviewMutation.isPending}
+                    >
+                      {interviewMutation.isPending ? "Saving..." : "Update interview"}
+                    </Button>
+                  </Stack>
+                )}
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 2 }}>
                   <Button variant="contained" color="success" startIcon={<CheckCircleIcon />} disabled={!isActionable || approvalMutation.isPending} onClick={() => openAction("approve")}>Approve</Button>
                   <Button variant="outlined" color="error" startIcon={<CloseIcon />} disabled={!isActionable || approvalMutation.isPending} onClick={() => openAction("reject")}>Reject</Button>
@@ -664,6 +868,17 @@ function ResourceRequestFormDialog({
                 <TextField type="date" label="Expected fulfilment date" value={form.expectedFulfillmentDate} onChange={(event) => onUpdate("expectedFulfillmentDate", event.target.value)} error={Boolean(errors.expectedFulfillmentDate)} helperText={errors.expectedFulfillmentDate} slotProps={{ inputLabel: { shrink: true } }} />
                 <TextField label="Experience range" placeholder="e.g. 5–8 years" value={form.experienceRange} onChange={(event) => onUpdate("experienceRange", event.target.value)} />
                 <TextField label="Mandatory certification" value={form.mandatoryCertificationName} onChange={(event) => onUpdate("mandatoryCertificationName", event.target.value)} />
+                <TextField label="Required domain" value={form.requiredDomain} onChange={(event) => onUpdate("requiredDomain", event.target.value)} helperText="Used for the 5-point domain-experience match factor" />
+                <TextField label="Preferred domains" value={form.preferredDomains} onChange={(event) => onUpdate("preferredDomains", event.target.value)} helperText="Comma-separated domains" />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={form.interviewRequired}
+                      onChange={(event) => onUpdate("interviewRequired", event.target.checked)}
+                    />
+                  }
+                  label="Customer interview required"
+                />
                 <TextField multiline minRows={3} label="Business justification" value={form.businessJustification} onChange={(event) => onUpdate("businessJustification", event.target.value)} sx={{ gridColumn: { sm: "1 / -1" } }} />
               </Box>
             </Box>

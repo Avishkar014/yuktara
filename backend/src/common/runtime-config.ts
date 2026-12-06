@@ -1,3 +1,5 @@
+import { resolve } from 'path';
+
 export interface RuntimeEnvironment {
   NODE_ENV?: string;
   PORT?: string;
@@ -9,7 +11,22 @@ export interface RuntimeEnvironment {
   CORS_ORIGINS?: string;
   COOKIE_SECURE?: string;
   TRUST_PROXY_HOPS?: string;
+  DOCUMENT_STORAGE_PATH?: string;
+  RESOURCE_REQUEST_EXPIRY_DAYS?: string;
+  RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED?: string;
+  RESOURCE_REQUEST_EXPIRY_SWEEP_INTERVAL_MS?: string;
   [name: string]: string | undefined;
+}
+
+export function getDocumentStoragePath(
+  env: RuntimeEnvironment = process.env,
+): string {
+  const configured = env.DOCUMENT_STORAGE_PATH?.trim();
+  if (configured) {
+    return resolve(process.cwd(), configured);
+  }
+
+  return resolve(process.cwd(), 'storage', 'employee-documents');
 }
 
 export function getCorsOrigins(env: RuntimeEnvironment = process.env): string[] {
@@ -65,6 +82,62 @@ export function validateRuntimeConfig(
   validateTrustProxyHops(env.TRUST_PROXY_HOPS);
   validateCookieSecure(env);
   validateCorsOrigins(env);
+  validateExpiryConfiguration(env);
+}
+
+export function getResourceRequestExpiryDays(
+  env: RuntimeEnvironment = process.env,
+): number {
+  const value = env.RESOURCE_REQUEST_EXPIRY_DAYS;
+  if (!value) return 30;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 30;
+}
+
+export function getResourceRequestExpirySweepEnabled(
+  env: RuntimeEnvironment = process.env,
+): boolean {
+  if (env.NODE_ENV === 'test') return false;
+  const value = env.RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED;
+  if (value === undefined || value === '') return true;
+  return value === 'true';
+}
+
+export function getResourceRequestExpirySweepIntervalMs(
+  env: RuntimeEnvironment = process.env,
+): number {
+  const value = env.RESOURCE_REQUEST_EXPIRY_SWEEP_INTERVAL_MS;
+  if (!value) return 60 * 60 * 1000;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 60_000 ? parsed : 60 * 60 * 1000;
+}
+
+function validateExpiryConfiguration(env: RuntimeEnvironment): void {
+  validateNonNegativeInteger(
+    env.RESOURCE_REQUEST_EXPIRY_DAYS,
+    'RESOURCE_REQUEST_EXPIRY_DAYS',
+  );
+  validatePositiveInteger(
+    env.RESOURCE_REQUEST_EXPIRY_SWEEP_INTERVAL_MS,
+    'RESOURCE_REQUEST_EXPIRY_SWEEP_INTERVAL_MS',
+  );
+  const enabled = env.RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED;
+  if (enabled !== undefined && enabled !== 'true' && enabled !== 'false') {
+    throw new Error(
+      'RESOURCE_REQUEST_EXPIRY_SWEEP_ENABLED must be either true or false.',
+    );
+  }
+}
+
+function validateNonNegativeInteger(
+  value: string | undefined,
+  name: string,
+): void {
+  if (value === undefined || value === '') return;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`${name} must be a non-negative integer.`);
+  }
 }
 
 function validatePort(value: string | undefined): void {

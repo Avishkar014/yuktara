@@ -39,7 +39,7 @@ export const landingPathForRoles = (roles: string[] | undefined) => {
   if (assigned.includes(USER_ROLES.RESOURCE_MANAGER)) return "/resource-requests";
   if (assigned.includes(USER_ROLES.PROJECT_MANAGER)) return "/projects";
   if (assigned.includes(USER_ROLES.LEARNING_AND_DEVELOPMENT)) {
-    return "/skills-repository";
+    return "/learning";
   }
   if (assigned.includes(USER_ROLES.EMPLOYEE)) return "/my-profile";
   return "/forbidden";

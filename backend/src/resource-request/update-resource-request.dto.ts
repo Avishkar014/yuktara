@@ -1,4 +1,5 @@
-import { IsString, IsOptional, IsInt, IsPositive, IsEnum, IsDate, Min, Max, IsNotEmpty } from 'class-validator';
+import { IsString, IsOptional, IsInt, IsPositive, IsEnum, IsDate, Min, Max, IsNotEmpty, IsArray, ArrayMaxSize, ArrayUnique, MinLength, MaxLength, IsBoolean } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { WorkMode, Shift } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -43,6 +44,24 @@ export class UpdateResourceRequestDto {
   @IsOptional()
   mandatoryCertificationName?: string;
 
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @MinLength(2)
+  @MaxLength(100)
+  requiredDomain?: string;
+
+  @ApiPropertyOptional({ type: [String], maxItems: 10 })
+  @IsArray()
+  @IsOptional()
+  @ArrayMaxSize(10)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(100, { each: true })
+  preferredDomains?: string[];
+
   @ApiPropertyOptional({ enum: WorkMode })
   @IsEnum(WorkMode)
   @IsOptional()
@@ -77,4 +96,11 @@ export class UpdateResourceRequestDto {
   @IsDate()
   @IsOptional()
   expectedFulfillmentDate?: Date;
+
+  @ApiPropertyOptional({
+    description: 'Enable or disable the customer interview requirement.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  interviewRequired?: boolean;
 }

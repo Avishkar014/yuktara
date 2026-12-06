@@ -22,6 +22,7 @@ build/
 *.seed
 *.log
 /tmp/
+/backend/storage/
 /.phase9-*.json
 /backend/.phase9-*.cjs
 /frontend/.phase9-*.cjs

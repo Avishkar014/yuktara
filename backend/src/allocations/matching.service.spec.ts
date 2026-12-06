@@ -12,6 +12,7 @@ import { MatchingService } from './matching.service';
 describe('MatchingService', () => {
   const request = {
     id: 'request-1',
+    title: 'Engineer',
     status: 'APPROVED',
     allocationPercentage: 40,
     dateRangeStart: new Date('2027-01-01'),
@@ -41,6 +42,8 @@ describe('MatchingService', () => {
     }],
     certifications: [],
     allocations: [],
+    domainExperiences: [],
+    preference: null,
     ...overrides,
   });
 
@@ -106,6 +109,92 @@ describe('MatchingService', () => {
     const result = await service.findCandidates('request-1');
 
     expect(result.candidates[0]).toMatchObject({ eligible: false, capacityAvailable: 30 });
+  });
+
+  it('keeps employees without matching data eligible and gives neutral zero bonuses', async () => {
+    const prisma = {
+      resourceRequest: { findUnique: jest.fn().mockResolvedValue({ ...request, requiredDomain: 'Banking' }) },
+      employee: { findMany: jest.fn().mockResolvedValue([employee()]) },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+    const result = await service.findCandidates('request-1');
+
+    expect(result.candidates[0].eligible).toBe(true);
+    expect(result.candidates[0].criteria).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'domain', score: 0, eligible: true }),
+      expect.objectContaining({ key: 'preference', score: 0, eligible: true }),
+    ]));
+  });
+
+  it('awards the domain bonus for matching domain experience', async () => {
+    const prisma = {
+      resourceRequest: { findUnique: jest.fn().mockResolvedValue({ ...request, requiredDomain: 'Banking' }) },
+      employee: {
+        findMany: jest.fn().mockResolvedValue([
+          employee({ domainExperiences: [{ id: 'de-1', domain: 'banking', yearsOfExperience: 5 }] }),
+        ]),
+      },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+    const result = await service.findCandidates('request-1');
+
+    expect(result.candidates[0].eligible).toBe(true);
+    expect(result.candidates[0].criteria).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'domain', score: 5 }),
+    ]));
+  });
+
+  it('awards proportional preference bonuses without rejecting non-matches', async () => {
+    const prisma = {
+      resourceRequest: { findUnique: jest.fn().mockResolvedValue({ ...request, requiredDomain: 'Banking' }) },
+      employee: {
+        findMany: jest.fn().mockResolvedValue([
+          employee({
+            preference: {
+              preferredLocations: ['Bengaluru'],
+              preferredWorkModes: ['ON_SITE'],
+              preferredDomains: ['Retail'],
+              preferredRoles: ['Engineer'],
+            },
+          }),
+        ]),
+      },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+    const result = await service.findCandidates('request-1');
+
+    expect(result.candidates[0].eligible).toBe(true);
+    expect(result.candidates[0].criteria).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'preference', score: 2.5 }),
+    ]));
+  });
+
+  it('keeps expired mandatory certifications ineligible regardless of matching bonuses', async () => {
+    const prisma = {
+      resourceRequest: {
+        findUnique: jest.fn().mockResolvedValue({
+          ...request,
+          requiredDomain: 'Banking',
+          mandatoryCertificationName: 'AWS',
+        }),
+      },
+      employee: {
+        findMany: jest.fn().mockResolvedValue([
+          employee({
+            certifications: [{ id: 'cert-1', name: 'AWS', expiryDate: new Date('2026-12-31'), status: 'ACTIVE' }],
+            domainExperiences: [{ id: 'de-1', domain: 'Banking', yearsOfExperience: 5 }],
+          }),
+        ]),
+      },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+    const result = await service.findCandidates('request-1');
+
+    expect(result.candidates[0].eligible).toBe(false);
+    expect(result.candidates[0].criteria).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'certification', eligible: false }),
+      expect.objectContaining({ key: 'domain', score: 5 }),
+    ]));
   });
 
   it('rejects matching for requests that have not been approved', async () => {

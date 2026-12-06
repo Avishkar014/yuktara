@@ -192,6 +192,8 @@ export class EmployeesService {
           },
         },
         certifications: true,
+        domainExperiences: { orderBy: { domain: 'asc' } },
+        preference: true,
         allocations: {
           include: {
             resourceRequest: { include: { project: true } },
@@ -218,6 +220,8 @@ export class EmployeesService {
       include: {
         skills: { include: { skill: true } },
         certifications: true,
+        domainExperiences: { orderBy: { domain: 'asc' } },
+        preference: true,
         allocations: {
           include: {
             resourceRequest: { include: { project: true } },
@@ -316,7 +320,12 @@ export class EmployeesService {
             careerInterests: data.careerInterests,
           }),
         },
-        include: { skills: { include: { skill: true } }, certifications: true },
+        include: {
+          skills: { include: { skill: true } },
+          certifications: true,
+          domainExperiences: { orderBy: { domain: 'asc' } },
+          preference: true,
+        },
       });
 
       await tx.auditLog.create({

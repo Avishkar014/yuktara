@@ -1,4 +1,5 @@
 import {
+  getDocumentStoragePath,
   getCorsOrigins,
   getTrustProxyHops,
   validateRuntimeConfig,
@@ -78,5 +79,14 @@ describe('runtime configuration', () => {
   it('normalizes trusted proxy hops only after validation', () => {
     expect(getTrustProxyHops({ TRUST_PROXY_HOPS: '2' })).toBe(2);
     expect(getTrustProxyHops({ TRUST_PROXY_HOPS: 'invalid' })).toBe(0);
+  });
+
+  it('resolves the document storage path outside frontend assets', () => {
+    const defaultPath = getDocumentStoragePath({});
+    expect(defaultPath).toMatch(/storage[\\/]employee-documents$/);
+    expect(defaultPath).not.toMatch(/frontend[\\/]dist/);
+    expect(getDocumentStoragePath({
+      DOCUMENT_STORAGE_PATH: 'custom-documents',
+    })).toMatch(/custom-documents$/);
   });
 });

@@ -26,11 +26,17 @@ import {
   employeeApi,
   type AddCertificationDto,
   type AddSkillDto,
+  type CreateDomainExperienceDto,
   type EmployeeFormData,
+  type EmployeePreference,
   type EmployeeProfile,
   type SkillCatalogEntry,
   type UpdateCertificationDto,
+  type UpdateEmployeePreferenceDto,
+  type WorkMode,
 } from "../api/apiClient";
+import { EmployeeDocumentsSection } from "./EmployeeDocumentsSection";
+import { LearningRecommendationsSection } from "../learning/LearningRecommendationsSection";
 import { calculateProfileCompleteness } from "./profileCompleteness";
 
 type ProfileForm = {
@@ -94,6 +100,100 @@ const safeError = (error: unknown) => {
   return "The request could not be completed. Please try again.";
 };
 
+type EmployeeMatchingPreferencesSectionProps = {
+  preference?: EmployeePreference | null;
+  mayEdit: boolean;
+  isSaving: boolean;
+  onSave: (data: UpdateEmployeePreferenceDto) => void;
+};
+
+const EmployeeMatchingPreferencesSection = ({
+  preference,
+  mayEdit,
+  isSaving,
+  onSave,
+}: EmployeeMatchingPreferencesSectionProps) => {
+  const [preferenceForm, setPreferenceForm] = useState({
+    preferredLocations: (preference?.preferredLocations ?? []).join(", "),
+    preferredWorkModes: preference?.preferredWorkModes ?? [],
+    preferredDomains: (preference?.preferredDomains ?? []).join(", "),
+    preferredRoles: (preference?.preferredRoles ?? []).join(", "),
+  });
+
+  const split = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+
+  return (
+    <Paper sx={{ p: 3 }}>
+      <Typography variant="h6" sx={{ mb: 1.5 }}>Matching preferences</Typography>
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <TextField
+            fullWidth
+            label="Preferred locations"
+            helperText="Comma-separated"
+            value={preferenceForm.preferredLocations}
+            onChange={(event) => setPreferenceForm((old) => ({ ...old, preferredLocations: event.target.value }))}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <TextField
+            fullWidth
+            label="Preferred domains"
+            helperText="Comma-separated"
+            value={preferenceForm.preferredDomains}
+            onChange={(event) => setPreferenceForm((old) => ({ ...old, preferredDomains: event.target.value }))}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <TextField
+            fullWidth
+            label="Preferred roles"
+            helperText="Comma-separated"
+            value={preferenceForm.preferredRoles}
+            onChange={(event) => setPreferenceForm((old) => ({ ...old, preferredRoles: event.target.value }))}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <TextField
+            select
+            fullWidth
+            label="Preferred work modes"
+            value={preferenceForm.preferredWorkModes}
+            onChange={(event) => {
+              const value = event.target.value;
+              const modes = (typeof value === "string" ? value.split(",") : value) as WorkMode[];
+              setPreferenceForm((old) => ({ ...old, preferredWorkModes: modes }));
+            }}
+            slotProps={{ select: { multiple: true } }}
+          >
+            {["ON_SITE", "HYBRID", "REMOTE"].map((mode) => (
+              <MenuItem key={mode} value={mode}>
+                <Checkbox checked={preferenceForm.preferredWorkModes.includes(mode as WorkMode)} />
+                {mode.replace("_", " ")}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Grid>
+      </Grid>
+      {mayEdit && (
+        <Button
+          sx={{ mt: 2 }}
+          variant="contained"
+          disabled={isSaving}
+          onClick={() => onSave({
+            preferredLocations: split(preferenceForm.preferredLocations),
+            preferredWorkModes: preferenceForm.preferredWorkModes,
+            preferredDomains: split(preferenceForm.preferredDomains),
+            preferredRoles: split(preferenceForm.preferredRoles),
+          })}
+        >
+          Save matching preferences
+        </Button>
+      )}
+    </Paper>
+  );
+};
+
 export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boolean }) => {
   const { id } = useParams<{ id: string }>();
   const { user, hasPermission } = useAuth();
@@ -101,6 +201,17 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
   const navigate = useNavigate();
   const canManage = hasPermission(["employees.manage"]);
   const canSelfUpdate = hasPermission(["employees.update.own"]);
+  const canReadDocuments = selfService
+    ? hasPermission(["employees.read.own", "employees.update.own"])
+    : Boolean(user?.roles.some((role) =>
+        ["PROJECT_MANAGER", "RESOURCE_MANAGER", "ADMIN"].includes(role),
+      )) && hasPermission(["employees.read.all"]);
+  const canManageDocuments = selfService
+    ? canSelfUpdate
+    : canManage &&
+      Boolean(user?.roles.some((role) =>
+        ["RESOURCE_MANAGER", "ADMIN"].includes(role),
+      ));
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<ProfileForm>(emptyForm);
   const [error, setError] = useState("");
@@ -116,6 +227,12 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
   const [certEdit, setCertEdit] = useState({
     name: "", issuingOrganization: "", issueDate: "", expiryDate: "", level: "INTERNAL" as AddCertificationDto["level"],
   });
+  const [domainExperience, setDomainExperience] = useState({
+    domain: "",
+    yearsOfExperience: 0,
+    evidenceProjectReference: "",
+  });
+  const [editingDomainExperienceId, setEditingDomainExperienceId] = useState("");
 
   const queryKey = selfService ? ["/employees/me"] : ["/employees", id];
   const { data: employee, error: queryError, isLoading, isError, refetch } = useQuery<EmployeeProfile>({
@@ -224,6 +341,42 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
     onSuccess: async () => {
       setEditingCertId("");
       setSuccess("Certification updated.");
+      await queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (cause) => setError(safeError(cause)),
+  });
+
+  const addDomainExperience = useMutation({
+    mutationFn: (data: CreateDomainExperienceDto) => selfService
+      ? employeeApi.addMyDomainExperience(data)
+      : employeeApi.addEmployeeDomainExperience(id!, data),
+    onSuccess: async () => {
+      setDomainExperience({ domain: "", yearsOfExperience: 0, evidenceProjectReference: "" });
+      setSuccess("Domain experience added.");
+      await queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (cause) => setError(safeError(cause)),
+  });
+
+  const updateDomainExperience = useMutation({
+    mutationFn: ({ experienceId, data }: { experienceId: string; data: Partial<CreateDomainExperienceDto> }) => selfService
+      ? employeeApi.updateMyDomainExperience(experienceId, data)
+      : employeeApi.updateEmployeeDomainExperience(id!, experienceId, data),
+    onSuccess: async () => {
+      setEditingDomainExperienceId("");
+      setDomainExperience({ domain: "", yearsOfExperience: 0, evidenceProjectReference: "" });
+      setSuccess("Domain experience updated.");
+      await queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (cause) => setError(safeError(cause)),
+  });
+
+  const updatePreference = useMutation({
+    mutationFn: (data: UpdateEmployeePreferenceDto) => selfService
+      ? employeeApi.updateMyPreference(data)
+      : employeeApi.updateEmployeePreference(id!, data),
+    onSuccess: async () => {
+      setSuccess("Matching preferences saved.");
       await queryClient.invalidateQueries({ queryKey });
     },
     onError: (cause) => setError(safeError(cause)),
@@ -377,6 +530,71 @@ export const EmployeeProfilePage = ({ selfService = false }: { selfService?: boo
             </Card>
           </Grid>
         </Grid>
+
+        <Paper sx={{ p: 3 }}>
+          <Typography variant="h6" sx={{ mb: 1.5 }}>Domain experience</Typography>
+          {!employee.domainExperiences?.length && <Typography color="text.secondary" sx={{ mb: 2 }}>No domain experience has been added yet.</Typography>}
+          <Stack spacing={1}>
+            {employee.domainExperiences?.map((item) => <Box key={item.id} sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 1, borderBottom: "1px solid", borderColor: "divider", pb: 1 }}>
+              <Box><Typography sx={{ fontWeight: 700 }}>{item.domain}</Typography><Typography variant="body2" color="text.secondary">{item.yearsOfExperience} years{item.evidenceProjectReference ? ` · ${item.evidenceProjectReference}` : ""}</Typography></Box>
+              {mayEdit && <Button color="error" size="small" onClick={() => {
+                const request = selfService
+                  ? employeeApi.removeMyDomainExperience(item.id)
+                  : employeeApi.removeEmployeeDomainExperience(employee.id, item.id);
+                void request.then(() => queryClient.invalidateQueries({ queryKey })).catch((cause) => setError(safeError(cause)));
+              }}>Remove</Button>}
+              {mayEdit && <Button size="small" onClick={() => {
+                setEditingDomainExperienceId(editingDomainExperienceId === item.id ? "" : item.id);
+                setDomainExperience({
+                  domain: item.domain,
+                  yearsOfExperience: item.yearsOfExperience,
+                  evidenceProjectReference: item.evidenceProjectReference ?? "",
+                });
+              }}>{editingDomainExperienceId === item.id ? "Close" : "Edit"}</Button>}
+            </Box>)}
+          </Stack>
+          {mayEdit && <Box component="form" sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 2 }} onSubmit={(event) => {
+            event.preventDefault();
+            if (domainExperience.domain.trim().length < 2) {
+              setError("Domain must contain at least 2 characters.");
+              return;
+            }
+            setError("");
+            const payload = {
+              domain: domainExperience.domain.trim(),
+              yearsOfExperience: Number(domainExperience.yearsOfExperience),
+              evidenceProjectReference: domainExperience.evidenceProjectReference.trim() || undefined,
+            };
+            if (editingDomainExperienceId) {
+              updateDomainExperience.mutate({ experienceId: editingDomainExperienceId, data: payload });
+            } else {
+              addDomainExperience.mutate(payload);
+            }
+          }}>
+            <TextField required label="Domain" value={domainExperience.domain} onChange={(event) => setDomainExperience((old) => ({ ...old, domain: event.target.value }))} />
+            <TextField required type="number" label="Years" value={domainExperience.yearsOfExperience} slotProps={{ htmlInput: { min: 0, max: 80 } }} onChange={(event) => setDomainExperience((old) => ({ ...old, yearsOfExperience: Number(event.target.value) }))} />
+            <TextField label="Evidence / project reference" value={domainExperience.evidenceProjectReference} onChange={(event) => setDomainExperience((old) => ({ ...old, evidenceProjectReference: event.target.value }))} />
+            <Button type="submit" variant="contained" disabled={addDomainExperience.isPending || updateDomainExperience.isPending}>{editingDomainExperienceId ? "Save domain experience" : "Add domain experience"}</Button>
+          </Box>}
+        </Paper>
+
+        <EmployeeMatchingPreferencesSection
+          key={`${employee.id}-${employee.preference?.id ?? "none"}-${employee.preference?.preferredLocations.join(",") ?? ""}-${employee.preference?.preferredWorkModes.join(",") ?? ""}-${employee.preference?.preferredDomains.join(",") ?? ""}-${employee.preference?.preferredRoles.join(",") ?? ""}`}
+          preference={employee.preference}
+          mayEdit={mayEdit}
+          isSaving={updatePreference.isPending}
+          onSave={(data) => updatePreference.mutate(data)}
+        />
+
+        {canReadDocuments && (
+          <EmployeeDocumentsSection
+            employeeId={employee.id}
+            selfService={selfService}
+            mayManage={canManageDocuments}
+          />
+        )}
+
+        {selfService && <LearningRecommendationsSection />}
 
         <Paper sx={{ p: 3 }}>
           <Typography variant="h6" sx={{ mb: 1.5 }}>Skills</Typography>

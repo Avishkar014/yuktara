@@ -10,8 +10,8 @@ describe("role helpers", () => {
     [["EMPLOYEE"], "/my-profile"],
     [["PROJECT_MANAGER"], "/projects"],
     [["RESOURCE_MANAGER"], "/resource-requests"],
-    [["LEARNING_DEVELOPMENT"], "/skills-repository"],
-    [["LEARNING_AND_DEVELOPMENT"], "/skills-repository"],
+    [["LEARNING_DEVELOPMENT"], "/learning"],
+    [["LEARNING_AND_DEVELOPMENT"], "/learning"],
     [["ADMIN"], "/admin/users"],
   ])("redirects %s to its role landing page", (roles, path) => {
     expect(landingPathForRoles(roles)).toBe(path);
