@@ -327,6 +327,45 @@ Backend services enforce:
   `allocations.manage`;
 - state changes and allocation history are written transactionally.
 
+### Intelligent auto-allocation workflow
+
+Phase 30 adds a Resource-Manager-only orchestration layer above the existing
+matching engine. It does not introduce a second score:
+
+```mermaid
+sequenceDiagram
+    participant RM as Resource Manager
+    participant API as AutoAllocationService
+    participant Match as MatchingService
+    participant DB as PostgreSQL
+
+    RM->>API: Generate recommendations for approved request
+    API->>Match: Reuse weighted matching and safeguards
+    Match->>DB: Read employees and overlapping allocations
+    DB-->>API: Ranked explainable candidates
+    API-->>RM: Preview with remaining headcount and capacity
+    RM->>API: Confirm selected candidates and percentages
+    API->>DB: Lock employees, then request; revalidate and create atomically
+    API->>DB: Write allocations, histories, audit, and decision record
+    DB-->>API: Commit
+    API-->>RM: Created count and unfilled positions
+```
+
+The 100-point weights remain unchanged. Mandatory skills, relevant
+experience, capacity, employment dates, and certification validity remain
+hard eligibility rules. Domain and preference remain neutral bonuses.
+Employees already holding an active allocation for the request are excluded
+from recommendations.
+
+Confirmation acquires employee row locks in deterministic employee-ID order
+and then locks the resource request. It re-reads the request, matching
+results, remaining headcount, and overlapping capacity inside one database
+transaction. Any failed candidate rolls back the entire batch. A Resource
+Manager may confirm fewer candidates than remaining headcount to create a
+partial fulfillment. The immutable `AutoAllocationDecision` record captures
+the actor, timestamp, selected employees, candidate scores, created
+allocation IDs, and unfilled positions.
+
 ### Certification reimbursement lifecycle
 
 ```mermaid

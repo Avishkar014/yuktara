@@ -131,6 +131,7 @@ model User {
   resourceRequestShortlists ResourceRequestShortlist[] @relation("ShortlistedBy")
   certificationReimbursementsReviewed CertificationReimbursement[] @relation("CertificationReimbursementReviewer")
   learningRecommendationsAssigned LearningRecommendation[] @relation("LearningRecommendationAssigner")
+  autoAllocationDecisions AutoAllocationDecision[]
 
   @@index([status])
 }
@@ -221,6 +222,7 @@ model ResourceRequest {
   notifications         Notification[]
   shortlists            ResourceRequestShortlist[]
   learningRecommendations LearningRecommendation[]
+  autoAllocationDecisions AutoAllocationDecision[]
 
   @@index([projectId])
   @@index([status])
@@ -460,6 +462,27 @@ model AllocationHistory {
   @@index([allocationId, createdAt])
   @@index([employeeId, createdAt])
   @@index([resourceRequestId])
+}
+
+model AutoAllocationDecision {
+  id                     String   @id @default(uuid())
+  resourceRequestId      String
+  actorId                String
+  selectedEmployeeIds    String[]
+  allocationIds          String[]
+  candidateScores        Json
+  requestedHeadcount     Int
+  remainingPositions     Int
+  createdAllocationCount Int
+  unfilledPositions      Int
+  notes                  String?
+  createdAt              DateTime @default(now())
+
+  resourceRequest ResourceRequest @relation(fields: [resourceRequestId], references: [id], onDelete: Cascade)
+  actor           User           @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([resourceRequestId, createdAt])
+  @@index([actorId, createdAt])
 }
 
 model Project {

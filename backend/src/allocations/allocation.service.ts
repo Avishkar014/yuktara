@@ -207,6 +207,172 @@ export class AllocationService {
     }
   }
 
+  /**
+   * Creates one allocation after applying the canonical request, employee,
+   * date, duplicate and capacity safeguards. The caller owns the transaction
+   * and may provide already-acquired employee/request locks.
+   */
+  async createAllocationInTransaction(
+    tx: any,
+    dto: CreateAllocationDto,
+    actorId: string,
+    options: {
+      locksAcquired?: boolean;
+      initialStatus?: 'PENDING' | 'CONFIRMED';
+      reason?: string;
+    } = {},
+  ) {
+    const employeeId = dto.employeeId;
+    const startDate = new Date(dto.startDate);
+    const endDate = new Date(dto.endDate);
+    const percentage = dto.allocationPercentage ?? 100;
+
+    this.validateDates(startDate, endDate);
+    this.validatePercentage(percentage);
+
+    if (!options.locksAcquired) {
+      await tx.$queryRaw`
+        SELECT "id" FROM "Employee"
+        WHERE "id" = ${employeeId}
+        FOR UPDATE
+      `;
+    }
+
+    const employee = await tx.employee.findUnique({
+      where: { id: employeeId },
+    });
+
+    if (!employee) {
+      throw new NotFoundException('Employee not found');
+    }
+
+    if (employee.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        'Allocations can only be created for active employees',
+      );
+    }
+    if (startDate < employee.hireDate) {
+      throw new BadRequestException(
+        'Allocation cannot start before the employee hire date',
+      );
+    }
+
+    const project = await tx.project.findUnique({
+      where: { id: dto.projectId },
+    });
+
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+
+    if (!options.locksAcquired) {
+      await this.fulfillmentService.lockRequest(tx, dto.resourceRequestId);
+    }
+
+    const request = await tx.resourceRequest.findUnique({
+      where: { id: dto.resourceRequestId },
+    });
+
+    if (!request) {
+      throw new NotFoundException('Resource request not found');
+    }
+    if (request.projectId !== dto.projectId) {
+      throw new BadRequestException(
+        'Allocation project must match the resource request project',
+      );
+    }
+    if (request.status === 'EXPIRED') {
+      throw new BadRequestException(
+        'Expired resource requests cannot receive new allocations',
+      );
+    }
+    if (request.status !== 'APPROVED') {
+      throw new BadRequestException(
+        'Only approved resource requests can be allocated',
+      );
+    }
+    if (
+      startDate < request.dateRangeStart ||
+      endDate > request.dateRangeEnd
+    ) {
+      throw new BadRequestException(
+        'Allocation dates must be within the resource request period',
+      );
+    }
+
+    const duplicateAllocation = await tx.allocation.findFirst({
+      where: {
+        employeeId,
+        resourceRequestId: dto.resourceRequestId,
+        status: { in: ['PENDING', 'CONFIRMED'] },
+      },
+      select: { id: true, status: true },
+    });
+
+    if (duplicateAllocation) {
+      throw new ConflictException(
+        'Employee already has an active allocation for this resource request',
+      );
+    }
+
+    await this.checkCapacity(
+      tx,
+      employeeId,
+      startDate,
+      endDate,
+      percentage,
+    );
+
+    const initialStatus = options.initialStatus ?? 'PENDING';
+    const allocation = await tx.allocation.create({
+      data: {
+        employeeId,
+        resourceRequestId: dto.resourceRequestId ?? null,
+        allocationPercentage: percentage,
+        startDate,
+        endDate,
+        notes: dto.notes ?? null,
+        status: initialStatus,
+      },
+    });
+
+    await this.writeAudit(
+      tx,
+      actorId,
+      allocation.id,
+      'CREATE',
+      null,
+      allocation,
+      dto.notes ?? null,
+    );
+    const history = await this.writeHistory(tx, actorId, allocation, {
+      previousPercentage: null,
+      newPercentage: allocation.allocationPercentage,
+      previousStartDate: null,
+      newStartDate: allocation.startDate,
+      previousEndDate: null,
+      newEndDate: allocation.endDate,
+      previousStatus: null,
+      newStatus: allocation.status,
+      reason:
+        options.reason ??
+        dto.notes ??
+        'Allocation submitted for confirmation',
+    });
+    return { allocation, historyId: history.id };
+  }
+
+  async notifyAllocationCreated(employeeId: string, historyId: string) {
+    await this.notifyEmployee(
+      this.prisma,
+      employeeId,
+      historyId,
+      NotificationType.ALLOCATION_CREATED,
+      'Allocation confirmed',
+      'A Resource Manager confirmed a new allocation for you.',
+    );
+  }
+
   async createAllocation(dto: CreateAllocationDto, actorId: string) {
     const employeeId = dto.employeeId;
     const startDate = new Date(dto.startDate);
@@ -216,130 +382,9 @@ export class AllocationService {
     this.validateDates(startDate, endDate);
     this.validatePercentage(percentage);
 
-    const result = await this.prisma.$transaction(async (tx: any) => {
-      await tx.$queryRaw`
-        SELECT "id" FROM "Employee"
-        WHERE "id" = ${employeeId}
-        FOR UPDATE
-      `;
-
-      const employee = await tx.employee.findUnique({
-        where: { id: employeeId },
-      });
-
-      if (!employee) {
-        throw new NotFoundException('Employee not found');
-      }
-
-      if (employee.status !== 'ACTIVE') {
-        throw new BadRequestException(
-          'Allocations can only be created for active employees',
-        );
-      }
-      if (startDate < employee.hireDate) {
-        throw new BadRequestException(
-          'Allocation cannot start before the employee hire date',
-        );
-      }
-
-      const project = await tx.project.findUnique({
-        where: { id: dto.projectId },
-      });
-
-      if (!project) {
-        throw new NotFoundException('Project not found');
-      }
-
-      await this.fulfillmentService.lockRequest(tx, dto.resourceRequestId);
-
-      const request = await tx.resourceRequest.findUnique({
-        where: { id: dto.resourceRequestId },
-      });
-
-      if (!request) {
-        throw new NotFoundException('Resource request not found');
-      }
-      if (request.projectId !== dto.projectId) {
-        throw new BadRequestException(
-          'Allocation project must match the resource request project',
-        );
-      }
-      if (request.status === 'EXPIRED') {
-        throw new BadRequestException(
-          'Expired resource requests cannot receive new allocations',
-        );
-      }
-      if (request.status !== 'APPROVED') {
-        throw new BadRequestException(
-          'Only approved resource requests can be allocated',
-        );
-      }
-      if (
-        startDate < request.dateRangeStart ||
-        endDate > request.dateRangeEnd
-      ) {
-        throw new BadRequestException(
-          'Allocation dates must be within the resource request period',
-        );
-      }
-
-      const duplicateAllocation = await tx.allocation.findFirst({
-        where: {
-          employeeId,
-          resourceRequestId: dto.resourceRequestId,
-          status: { in: ['PENDING', 'CONFIRMED'] },
-        },
-        select: { id: true, status: true },
-      });
-
-      if (duplicateAllocation) {
-        throw new ConflictException(
-          'Employee already has an active allocation for this resource request',
-        );
-      }
-
-      await this.checkCapacity(
-        tx,
-        employeeId,
-        startDate,
-        endDate,
-        percentage,
-      );
-
-      const allocation = await tx.allocation.create({
-        data: {
-          employeeId,
-          resourceRequestId: dto.resourceRequestId ?? null,
-          allocationPercentage: percentage,
-          startDate,
-          endDate,
-          notes: dto.notes ?? null,
-          status: 'PENDING',
-        },
-      });
-
-      await this.writeAudit(
-        tx,
-        actorId,
-        allocation.id,
-        'CREATE',
-        null,
-        allocation,
-        dto.notes ?? null,
-      );
-      const history = await this.writeHistory(tx, actorId, allocation, {
-        previousPercentage: null,
-        newPercentage: allocation.allocationPercentage,
-        previousStartDate: null,
-        newStartDate: allocation.startDate,
-        previousEndDate: null,
-        newEndDate: allocation.endDate,
-        previousStatus: null,
-        newStatus: allocation.status,
-        reason: dto.notes ?? 'Allocation submitted for confirmation',
-      });
-      return { allocation, historyId: history.id };
-    });
+    const result = await this.prisma.$transaction((tx: any) =>
+      this.createAllocationInTransaction(tx, dto, actorId),
+    );
     await this.notifyEmployee(
       this.prisma,
       employeeId,

@@ -452,3 +452,60 @@ The implemented status lifecycle is `RECOMMENDED`, `ACCEPTED`,
 `IN_PROGRESS`, `COMPLETED`, and `DISMISSED`. Automated learning-provider
 enrolment, certification issuance, Redis/BullMQ, Socket.io, auto-allocation,
 SSO, and managed AWS deployment remain outside Phase 29.
+## Phase 30 - Intelligent auto-allocation
+
+Phase 30 implements the BRD requirement for Resource-Manager-reviewed
+automatic allocation. The feature reuses the existing 100-point matching
+algorithm and does not introduce a competing scoring model. It supports
+multiple headcount, ranked recommendations, score and eligibility
+explanations, candidate selection/deselection, manual percentage adjustment,
+explicit confirmation, and partial fulfillment.
+
+Generation excludes employees who fail mandatory skills, certification
+validity, employment-date, capacity, or existing same-request allocation
+rules. Confirmation locks employee rows in deterministic order and then the
+resource request, revalidates all safeguards, and creates confirmed
+allocations, allocation history, audit records, and an immutable
+`AutoAllocationDecision` in one transaction. Any failed candidate rolls back
+the complete batch. The additive Phase 30 migration was authored but was not
+executed.
+
+Redis/BullMQ, Socket.io, SSO, learning-provider enrolment, managed AWS
+deployment, and any external optimizer remain outside Phase 30.
+
+## Phase 31 - Final BRD compliance and submission preparation
+
+Phase 31 re-audits the implementation through Phase 30 against the original
+`Internal_Talent_Marketplace_React_BRD1.pdf`. The historical analysis above is
+retained for traceability; the current implementation status is recorded in
+the [final BRD compliance matrix](docs/BRD_COMPLIANCE_MATRIX.md).
+
+The audit converts the BRD into 73 equally weighted checks: 19 functional
+module checks, 10 business rules, 16 technology-stack checks, 10 core data
+entities, 12 non-functional requirements, and 6 expected deliverables. The
+result is 45 Complete, 23 Partial, and 5 Pending checks. With Complete = 1.0,
+Partial = 0.5, and Pending = 0.0, weighted overall compliance is **77.4%**.
+The functional-module subset is **86.8%**.
+
+The current implementation includes Docker/NGINX production-routing
+foundation, domain-experience and preference matching data, certification
+reimbursement, private resume management, resource-request interview/expiry
+lifecycle, L&D skill-gap analysis and learning recommendations, and
+Resource-Manager-reviewed intelligent auto-allocation.
+
+The principal remaining gaps are production-infrastructure evidence and
+non-functional verification rather than missing core workflows. Redis,
+BullMQ, Socket.io, SSO, S3 storage, AWS deployment, a dedicated
+user-story/acceptance-criteria UI, Playwright end-to-end coverage, formal
+accessibility and performance evidence, and a real multi-connection PostgreSQL
+concurrency test remain incomplete. The richer workforce and employee dashboard
+APIs are implemented but are not exposed as dedicated active frontend routes.
+
+The Phase 25-30 migrations were authored but were not executed against any
+user, production, or shared database. They must be reviewed and deployed to an
+approved disposable or staging database before staging verification. The local
+Docker foundation exists; the planned AWS ECS Fargate, ALB, CloudFront, RDS,
+Secrets Manager, and GitHub Actions OIDC environment does not yet exist.
+
+Academic submission materials are available in [SUBMISSION_README.md](SUBMISSION_README.md)
+and [SUBMISSION_CHECKLIST.md](SUBMISSION_CHECKLIST.md).

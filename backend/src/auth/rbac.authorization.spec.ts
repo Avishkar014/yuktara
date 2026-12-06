@@ -17,6 +17,7 @@ import { ResourceRequestService } from '../resource-request/resource-request.ser
 import { AllocationController } from '../allocations/allocation.controller';
 import { AllocationService } from '../allocations/allocation.service';
 import { MatchingService } from '../allocations/matching.service';
+import { AutoAllocationService } from '../allocations/auto-allocation.service';
 import { EmployeesController } from '../employees/employees.controller';
 import { EmployeesService } from '../employees/employees.service';
 import { EmployeeMatchingDataController } from '../employees/employee-matching-data.controller';
@@ -245,6 +246,21 @@ describe('RBAC HTTP authorization', () => {
           provide: MatchingService,
           useValue: {
             findCandidates: resolves({ data: [] }),
+          },
+        },
+        {
+          provide: AutoAllocationService,
+          useValue: {
+            generateRecommendations: resolves({
+              resourceRequestId: 'request-1',
+              candidates: [],
+            }),
+            confirm: resolves({
+              decisionId: 'decision-1',
+              createdAllocationCount: 0,
+              unfilledPositions: 0,
+            }),
+            listDecisions: resolves([]),
           },
         },
         {
@@ -480,6 +496,9 @@ describe('RBAC HTTP authorization', () => {
     { method: 'POST', path: '/employees', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: {} },
     { method: 'GET', path: '/allocations', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'EMPLOYEE'] },
     { method: 'GET', path: '/allocations/matches/request-1', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
+    { method: 'POST', path: '/allocations/auto-recommendations/request-1', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: {} },
+    { method: 'POST', path: '/allocations/auto-recommendations/request-1/confirm', allowed: ['ADMIN', 'RESOURCE_MANAGER'], body: { selectedCandidates: [{ employeeId: 'employee-1' }] } },
+    { method: 'GET', path: '/allocations/auto-recommendations/request-1/decisions', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER', 'EMPLOYEE'] },
     { method: 'GET', path: '/resource-requests/request-1/shortlist', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'] },
     { method: 'POST', path: '/resource-requests/request-1/shortlist', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { employeeId: 'employee-1' } },
     { method: 'PATCH', path: '/resource-requests/request-1/shortlist/employee-1', allowed: ['ADMIN', 'PROJECT_MANAGER', 'RESOURCE_MANAGER'], body: { notes: 'Strong match' } },

@@ -36,6 +36,7 @@ export type MatchingCandidate = {
     shift: string | null;
     location: string | null;
     availabilityPercentage: number;
+    hireDate: string;
   };
   score: number;
   eligible: boolean;
@@ -49,6 +50,9 @@ export type MatchingCandidate = {
     yearsOfExperience: number | null;
   }>;
   missingSkills: Array<{ skillId: string; skillName: string; requiredProficiency: number }>;
+  employmentDateEligible: boolean;
+  alreadyAllocated: boolean;
+  existingAllocationIds: string[];
 };
 
 @Injectable()
@@ -89,6 +93,7 @@ export class MatchingService {
         shift: true,
         location: true,
         availabilityPercentage: true,
+        hireDate: true,
         skills: {
           include: { skill: true },
         },
@@ -112,7 +117,11 @@ export class MatchingService {
             startDate: { lte: request.dateRangeEnd },
             OR: [{ endDate: null }, { endDate: { gte: request.dateRangeStart } }],
           },
-          select: { allocationPercentage: true },
+          select: {
+            id: true,
+            resourceRequestId: true,
+            allocationPercentage: true,
+          },
         },
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
@@ -178,6 +187,15 @@ export class MatchingService {
             certification.status === 'ACTIVE' &&
             certification.expiryDate >= request.dateRangeEnd,
         );
+      const hireDate = employee.hireDate ?? request.dateRangeStart;
+      const employmentDateEligible = request.dateRangeStart >= hireDate;
+      const existingAllocationIds = employee.allocations
+        .filter(
+          (allocation) =>
+            allocation.resourceRequestId === resourceRequestId,
+        )
+        .map((allocation) => allocation.id);
+      const alreadyAllocated = existingAllocationIds.length > 0;
       const available = capacityAvailable >= requiredPercentage;
       const proficiencyScore =
         mandatory.length === 0
@@ -331,7 +349,12 @@ export class MatchingService {
         },
       ];
 
-      const eligible = mandatoryEligible && available && experienceEligible && certificationEligible;
+      const eligible =
+        mandatoryEligible &&
+        available &&
+        experienceEligible &&
+        certificationEligible &&
+        employmentDateEligible;
       const score = Math.round(
         criteria.reduce((total, criterion) => total + criterion.score, 0) * 100,
       ) / 100;
@@ -347,6 +370,7 @@ export class MatchingService {
           shift: employee.shift,
           location: employee.location,
           availabilityPercentage: employee.availabilityPercentage,
+          hireDate: hireDate.toISOString(),
         },
         score,
         eligible,
@@ -354,6 +378,9 @@ export class MatchingService {
         criteria,
         matchedSkills,
         missingSkills,
+        employmentDateEligible,
+        alreadyAllocated,
+        existingAllocationIds,
       };
     });
 

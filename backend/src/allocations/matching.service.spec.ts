@@ -34,6 +34,7 @@ describe('MatchingService', () => {
     shift: 'MORNING',
     location: 'Bengaluru',
     availabilityPercentage: 100,
+    hireDate: new Date('2020-01-01'),
     skills: [{
       skillId: 'skill-1',
       proficiencyLevel: 5,
@@ -213,5 +214,51 @@ describe('MatchingService', () => {
       'Employee matching is only available for approved resource requests',
     );
     expect(prisma.employee.findMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects employees whose hire date is after the request starts', async () => {
+    const prisma = {
+      resourceRequest: { findUnique: jest.fn().mockResolvedValue(request) },
+      employee: {
+        findMany: jest.fn().mockResolvedValue([
+          employee({ hireDate: new Date('2027-02-01') }),
+        ]),
+      },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+
+    const result = await service.findCandidates('request-1');
+
+    expect(result.candidates[0]).toMatchObject({
+      eligible: false,
+      employmentDateEligible: false,
+    });
+  });
+
+  it('identifies an active allocation for the same resource request', async () => {
+    const prisma = {
+      resourceRequest: { findUnique: jest.fn().mockResolvedValue(request) },
+      employee: {
+        findMany: jest.fn().mockResolvedValue([
+          employee({
+            allocations: [
+              {
+                id: 'allocation-1',
+                resourceRequestId: 'request-1',
+                allocationPercentage: 40,
+              },
+            ],
+          }),
+        ]),
+      },
+    };
+    const service = new MatchingService(prisma as unknown as PrismaService);
+
+    const result = await service.findCandidates('request-1');
+
+    expect(result.candidates[0]).toMatchObject({
+      alreadyAllocated: true,
+      existingAllocationIds: ['allocation-1'],
+    });
   });
 });

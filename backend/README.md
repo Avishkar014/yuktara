@@ -221,6 +221,26 @@ notifications are enforced transactionally. Assignment creates an employee
 notification; status changes notify the employee and, when different, the
 assigning L&D user.
 
+### Auto-allocation endpoints
+
+Users with `allocations.manage` can generate and confirm automatic
+allocation recommendations for an approved resource request:
+
+- `POST /api/allocations/auto-recommendations/:resourceRequestId`
+- `POST /api/allocations/auto-recommendations/:resourceRequestId/confirm`
+- `GET /api/allocations/auto-recommendations/:resourceRequestId/decisions`
+
+Recommendation generation reuses the existing 100-point matching engine and
+returns the remaining headcount, eligible candidates, score breakdown,
+eligibility explanations, and available capacity. Confirmation accepts unique
+employee IDs with optional allocation-percentage adjustments. The server
+revalidates mandatory skills, certification validity, employment dates,
+duplicate allocations, request status, and overlapping capacity inside one
+transaction. Confirmed allocations, allocation history, audit records, and
+the immutable auto-allocation decision are committed atomically. Selecting
+fewer candidates than remaining headcount creates a partial fulfillment and
+returns the unfilled position count.
+
 ## Tests
 
 ```powershell

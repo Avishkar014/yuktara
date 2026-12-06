@@ -6,6 +6,9 @@ import type {
   AllocationHistoryEntry,
   AllocationListResponse,
   AllocationStatus,
+  AutoAllocationRecommendation,
+  AutoAllocationResult,
+  ConfirmAutoAllocationPayload,
   CreateAllocationPayload,
   UpdateAllocationPayload,
 } from "../api/apiClient";
@@ -89,6 +92,51 @@ export function useCancelAllocation() {
       await queryClient.invalidateQueries({ queryKey: ["/allocations", data.id] });
       await queryClient.invalidateQueries({ queryKey: ["/allocations/matches"] });
       await queryClient.invalidateQueries({ queryKey: ["/resource-requests"] });
+    },
+  });
+}
+
+export function useAutoAllocationRecommendations(
+  resourceRequestId: string,
+  enabled = true,
+) {
+  return useQuery<AutoAllocationRecommendation, Error>({
+    queryKey: ["/allocations/auto-recommendations", resourceRequestId],
+    queryFn: () =>
+      allocationApi.autoRecommendations(resourceRequestId).then((response) => response.data),
+    enabled: Boolean(resourceRequestId) && enabled,
+    retry: (failureCount, error) => {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      return status !== 400 && failureCount < 2;
+    },
+  });
+}
+
+export function useGenerateAutoAllocation() {
+  return useMutation<AutoAllocationRecommendation, Error, string>({
+    mutationFn: (resourceRequestId) =>
+      allocationApi.autoRecommendations(resourceRequestId).then((response) => response.data),
+  });
+}
+
+export function useConfirmAutoAllocation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    AutoAllocationResult,
+    Error,
+    { resourceRequestId: string; payload: ConfirmAutoAllocationPayload }
+  >({
+    mutationFn: ({ resourceRequestId, payload }) =>
+      allocationApi
+        .confirmAutoAllocation(resourceRequestId, payload)
+        .then((response) => response.data),
+    onSuccess: async () => {
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ["/allocations"] }),
+        queryClient.invalidateQueries({ queryKey: ["/allocations/matches"] }),
+        queryClient.invalidateQueries({ queryKey: ["/allocations/auto-recommendations"] }),
+        queryClient.invalidateQueries({ queryKey: ["/resource-requests"] }),
+      ]);
     },
   });
 }

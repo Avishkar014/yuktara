@@ -962,6 +962,48 @@ export interface AllocationCandidate {
     yearsOfExperience: number | null;
   }>;
   missingSkills: Array<{ skillId: string; skillName: string; requiredProficiency: number }>;
+  hireDate?: string;
+  employmentDateEligible?: boolean;
+  alreadyAllocated?: boolean;
+  existingAllocationIds?: string[];
+}
+
+export interface AutoAllocationCandidate extends AllocationCandidate {
+  rank: number;
+  recommended: boolean;
+  allocationPercentage: number;
+}
+
+export interface AutoAllocationRecommendation {
+  resourceRequestId: string;
+  requestedHeadcount: number;
+  remainingPositions: number;
+  activeAllocationCount: number;
+  eligibleCandidateCount: number;
+  unfilledEligiblePositions: number;
+  message: string;
+  candidates: AutoAllocationCandidate[];
+}
+
+export interface AutoAllocationSelection {
+  employeeId: string;
+  allocationPercentage?: number;
+  notes?: string;
+}
+
+export interface ConfirmAutoAllocationPayload {
+  selectedCandidates: AutoAllocationSelection[];
+  notes?: string;
+}
+
+export interface AutoAllocationResult {
+  decisionId: string;
+  resourceRequestId: string;
+  createdAllocationCount: number;
+  unfilledPositions: number;
+  allocations: Allocation[];
+  requestStatus: string;
+  message: string;
 }
 
 export interface AllocationListResponse {
@@ -1388,6 +1430,22 @@ export const allocationApi = {
   updateStatus: (id: string, status: AllocationStatus, reason?: string) =>
     apiClient.patch<Allocation>(`/allocations/${id}/status`, { status, reason }),
   cancel: (id: string) => apiClient.delete<Allocation>(`/allocations/${id}`),
+  autoRecommendations: (resourceRequestId: string) =>
+    apiClient.post<AutoAllocationRecommendation>(
+      `/allocations/auto-recommendations/${resourceRequestId}`,
+    ),
+  confirmAutoAllocation: (
+    resourceRequestId: string,
+    payload: ConfirmAutoAllocationPayload,
+  ) =>
+    apiClient.post<AutoAllocationResult>(
+      `/allocations/auto-recommendations/${resourceRequestId}/confirm`,
+      payload,
+    ),
+  autoAllocationDecisions: (resourceRequestId: string) =>
+    apiClient.get<unknown[]>(
+      `/allocations/auto-recommendations/${resourceRequestId}/decisions`,
+    ),
 };
 
 export const certificationReimbursementApi = {

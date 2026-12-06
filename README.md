@@ -3,6 +3,7 @@
 Yuktara is an enterprise workforce intelligence and resource-allocation
 platform for project delivery organizations. It connects workforce data,
 project demand, resource requests, candidate matching, allocation decisions,
+Resource-Manager-reviewed automatic allocation,
 certification-cost reimbursement, private employee resume management, and
 L&D skill-gap analysis, learning recommendations, and compliance history in
 one role-aware application.
@@ -47,7 +48,7 @@ security boundary.
 | Resource requests | Request creation, lifecycle/status transitions, mandatory/preferred skills, customer-interview workflow, idempotent overdue expiry, approval history, fulfillment tracking |
 | Matching | Explainable 100-point scoring with mandatory skills, proficiency, availability, experience, domain, location/work mode, certification, and employee-preference bonuses |
 | Shortlisting | Persistent resource-request candidate shortlist with role-protected add/update/remove operations |
-| Allocations | Initiation, confirmation, release, completion, cancellation, capacity/date validation, and allocation history |
+| Allocations | Manual initiation, explainable ranked auto-allocation recommendations, Resource-Manager confirmation, partial fulfillment, release, completion, cancellation, capacity/date validation, decision history, and allocation history |
 | Certification reimbursements | Employee draft/submit/cancel workflow, L&D approval/rejection/payment tracking, notifications, and audit history |
 | Employee documents | Private PDF/DOCX resume upload, listing, authenticated download, replacement, deletion, ownership/RBAC checks, and audit history |
 | Learning and development | Explainable employee skill-gap analysis against active resource-request demand, severity ranking, learning-recommendation assignment, employee progress tracking, notifications, and audit history |
@@ -56,6 +57,30 @@ security boundary.
 | Audit | Immutable audit records, audit queries, and per-entity retention-policy configuration |
 | User administration | User listing, role assignment, role/permission management, and account activation/deactivation |
 | OpenAPI | Runtime-generated OpenAPI document and Swagger UI outside production by default |
+
+## BRD compliance status
+
+The final audit against `Internal_Talent_Marketplace_React_BRD1.pdf` converts
+the BRD into 73 equally weighted implementation checks:
+
+| Status | Checks |
+|---|---:|
+| Complete | 45 |
+| Partial | 23 |
+| Pending | 5 |
+
+Using Complete = 1.0, Partial = 0.5, and Pending = 0.0, the weighted overall
+compliance is **77.4%**. The functional-module subset is **86.8% complete by
+the same method**. The remaining partial and pending checks are primarily
+non-functional production evidence, Redis/BullMQ/Socket.io/SSO, formal
+end-to-end/accessibility/performance testing, and the dedicated user-story
+input interface.
+
+The requirement-by-requirement evidence is in
+[docs/BRD_COMPLIANCE_MATRIX.md](docs/BRD_COMPLIANCE_MATRIX.md). The academic
+summary and manual work list are in
+[SUBMISSION_README.md](SUBMISSION_README.md) and
+[SUBMISSION_CHECKLIST.md](SUBMISSION_CHECKLIST.md).
 
 ## Roles and access model
 
@@ -277,6 +302,7 @@ The Vite development server proxies `/api` to `http://127.0.0.1:4000`.
 | `PORT` | No | API port; defaults to `4000` |
 | `SWAGGER_ENABLED` | No | Explicitly enables/disables Swagger UI; disabled by default in production |
 | `SWAGGER_PATH` | No | Swagger route; defaults to `api/docs` |
+| `DOCUMENT_STORAGE_PATH` | No | Private local directory for employee documents; defaults to the backend storage path |
 
 ### Frontend build-time variables
 
@@ -284,6 +310,21 @@ The Vite development server proxies `/api` to `http://127.0.0.1:4000`.
 |---|---:|---|
 | `VITE_API_BASE_URL` | No | API base URL embedded at build time; defaults to `/api` |
 | `VITE_API_PROXY_TARGET` | No | Vite development-server proxy target; not a production setting |
+
+### Local Compose variables
+
+The root [`.env.example`](.env.example) also defines names used by
+`compose.staging.yaml`:
+
+- `POSTGRES_USER`
+- `POSTGRES_PASSWORD`
+- `POSTGRES_DB`
+- `DATABASE_URL`
+- `FRONTEND_PORT`
+
+The remaining names listed above are backend runtime configuration. Variable
+names are documented here only; secret values must never be committed,
+printed, embedded in images, or included in submission screenshots.
 
 The one-time administrator bootstrap command has separate operator variables:
 `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_DISPLAY_NAME`. They are not API
@@ -330,13 +371,13 @@ The production build runs `tsc -b && vite build` and writes static assets to
 
 ### Verification evidence
 
-Phase 29 was validated locally on December 6, 2026 with successful backend
+Phase 30 was validated locally on December 6, 2026 with successful backend
 unit, RBAC, security, OpenAPI, Prisma validation/generation, frontend test,
 frontend lint, backend build, and frontend production build checks. The
-backend unit suite completed with 45 passing suites and 245 passing tests;
-the frontend suite completed with 24 passing files and 128 passing tests.
+backend unit suite completed with 46 passing suites and 255 passing tests;
+the frontend suite completed with 24 passing files and 131 passing tests.
 The frontend build retains the existing non-blocking bundle-size warning.
-The Phase 29 Prisma migration was authored but not executed. Re-run the
+The Phase 30 Prisma migration was authored but not executed. Re-run the
 commands above before each release because this evidence is not a substitute
 for CI, database migration verification, or deployment verification.
 
@@ -358,6 +399,25 @@ not connect to a database.
 There is no deployment workflow, artifact publication, container build, or
 staging smoke-test workflow. CI success therefore proves that the checked-in
 code passes the configured checks, not that an environment has been deployed.
+
+## API documentation
+
+Start the backend locally and open:
+
+- Swagger UI: `http://localhost:4000/api/docs`
+- Raw OpenAPI JSON: `http://localhost:4000/api/docs-json`
+
+The route can be changed with `SWAGGER_PATH`. Swagger UI is disabled by
+default when `NODE_ENV=production`; enable it only for a controlled
+documentation environment by setting `SWAGGER_ENABLED=true`.
+
+The OpenAPI integration test is the source-of-truth check for registered
+routes and schemas:
+
+```powershell
+cd D:\tcsxploreproject\yuktara\backend
+npm run test:openapi
+```
 
 ## API overview
 
@@ -469,6 +529,14 @@ yuktara/
 - Learning recommendations are manually assigned and tracked; there is no
   automated learning-provider enrolment, certification issuance, or
   recommendation expiry policy.
+- The richer workforce and employee dashboard APIs are implemented, but their
+  dedicated dashboard component is not currently exposed as the active routed
+  frontend workspace.
+- Redux Toolkit, DataGrid, React Hook Form, and Zod are declared frontend
+  dependencies, but the current implementation does not use them as active
+  application-wide state, grid, or form infrastructure.
+- No Playwright end-to-end suite, formal WCAG audit, performance benchmark, or
+  real multi-connection allocation-concurrency test is committed.
 - Screenshots and live staging verification are not yet available.
 
 ## Deployment status
@@ -490,9 +558,30 @@ GitHub Actions with OIDC. The exact architecture, release sequence, rollback
 procedure, and verification checklist are documented in
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+### Unexecuted Phase 25-30 migrations
+
+The following additive migrations were authored but were not executed against
+any user, production, or shared database during their implementation or the
+Phase 31 audit:
+
+1. `20261206000000_add_employee_matching_data`
+2. `20261206120000_add_certification_reimbursements`
+3. `20261206130000_add_employee_documents`
+4. `20261206140000_add_resource_request_interview_and_expiry`
+5. `20261206150000_add_learning_recommendations`
+6. `20261206160000_add_auto_allocation_decisions`
+
+The migration files are committed source artifacts, not evidence that a target
+database is up to date. Back up and review the target baseline, then run
+`npx prisma migrate status` and `npx prisma migrate deploy` only against an
+approved disposable or staging database before staging verification.
+
 ## Documentation
 
 - [Architecture](ARCHITECTURE.md)
+- [Final BRD compliance matrix](docs/BRD_COMPLIANCE_MATRIX.md)
+- [Academic submission summary](SUBMISSION_README.md)
+- [Academic submission checklist](SUBMISSION_CHECKLIST.md)
 - [Deployment plan](docs/DEPLOYMENT.md)
 - [Docker staging foundation](docs/DOCKER.md)
 - [Database and migrations](docs/DATABASE.md)

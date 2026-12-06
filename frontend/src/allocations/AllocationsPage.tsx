@@ -3,7 +3,7 @@
   CardContent, Chip, CircularProgress, Container, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, MenuItem, Paper, Stack, Table,
   TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
-  Typography,
+  Typography, Checkbox,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { useEffect, useState } from "react";
@@ -11,13 +11,16 @@ import axios from "axios";
 import type {
   AllocationCandidate,
   AllocationStatus,
+  AutoAllocationCandidate,
+  AutoAllocationRecommendation,
   ResourceRequestShortlistEntry,
 } from "../api/apiClient";
 import { useAuth } from "../auth/AuthProvider";
 import { useResourceRequestsList } from "../queries_resource/useResourceRequestsList";
 import {
   useAllocation, useAllocationMatches, useAllocations, useCancelAllocation,
-  useCreateAllocation, useUpdateAllocation, useUpdateAllocationStatus,
+  useConfirmAutoAllocation, useCreateAllocation, useGenerateAutoAllocation,
+  useUpdateAllocation, useUpdateAllocationStatus,
 } from "../queries_allocations/useAllocations";
 import {
   useAddShortlistCandidate,
@@ -63,6 +66,14 @@ export function AllocationsPage() {
   const [editDialog, setEditDialog] = useState(false);
   const [cancelDialog, setCancelDialog] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState(false);
+  const [autoPreviewOpen, setAutoPreviewOpen] = useState(false);
+  const [autoConfirmOpen, setAutoConfirmOpen] = useState(false);
+  const [autoRecommendation, setAutoRecommendation] =
+    useState<AutoAllocationRecommendation | null>(null);
+  const [selectedAutoEmployeeIds, setSelectedAutoEmployeeIds] = useState<string[]>([]);
+  const [autoPercentages, setAutoPercentages] = useState<Record<string, number>>({});
+  const [autoNotes, setAutoNotes] = useState("");
+  const [autoResult, setAutoResult] = useState("");
   const [noteDialogEntry, setNoteDialogEntry] = useState<ResourceRequestShortlistEntry | null>(null);
   const [noteText, setNoteText] = useState("");
   const [actionError, setActionError] = useState("");
@@ -78,6 +89,8 @@ export function AllocationsPage() {
   const updateMutation = useUpdateAllocation();
   const statusMutation = useUpdateAllocationStatus();
   const cancelMutation = useCancelAllocation();
+  const autoGenerateMutation = useGenerateAutoAllocation();
+  const autoConfirmMutation = useConfirmAutoAllocation();
   const addShortlistMutation = useAddShortlistCandidate();
   const removeShortlistMutation = useRemoveShortlistCandidate();
   const updateShortlistNotesMutation = useUpdateShortlistNotes();
@@ -114,6 +127,12 @@ export function AllocationsPage() {
     setRequestId(id);
     setSelectedCandidate(null);
     setActionError("");
+    setAutoPreviewOpen(false);
+    setAutoConfirmOpen(false);
+    setAutoRecommendation(null);
+    setSelectedAutoEmployeeIds([]);
+    setAutoNotes("");
+    setAutoResult("");
   };
 
   const toggleShortlist = async (candidate: AllocationCandidate) => {
@@ -260,6 +279,86 @@ export function AllocationsPage() {
     } catch (error) { setActionError(errorMessage(error)); }
   };
 
+  const toggleAutoCandidate = (candidate: AutoAllocationCandidate) => {
+    setSelectedAutoEmployeeIds((current) =>
+      current.includes(candidate.employee.id)
+        ? current.filter((id) => id !== candidate.employee.id)
+        : [...current, candidate.employee.id],
+    );
+  };
+
+  const openAutoAllocation = async () => {
+    if (!requestId) return;
+    setActionError("");
+    try {
+      const recommendation = await autoGenerateMutation.mutateAsync(requestId);
+      setAutoRecommendation(recommendation);
+      const recommended = recommendation.candidates.filter(
+        (candidate) => candidate.recommended,
+      );
+      setSelectedAutoEmployeeIds(
+        recommended.map((candidate) => candidate.employee.id),
+      );
+      setAutoPercentages(
+        Object.fromEntries(
+          recommendation.candidates.map((candidate) => [
+            candidate.employee.id,
+            candidate.allocationPercentage,
+          ]),
+        ),
+      );
+      setAutoPreviewOpen(true);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    }
+  };
+
+  const reviewAutoAllocation = () => {
+    const remaining = autoRecommendation?.remainingPositions ?? 0;
+    if (!selectedAutoEmployeeIds.length) {
+      setActionError("Select at least one candidate before confirming.");
+      return;
+    }
+    if (selectedAutoEmployeeIds.length > remaining) {
+      setActionError(`Only ${remaining} position(s) remain for this request.`);
+      return;
+    }
+    for (const employeeId of selectedAutoEmployeeIds) {
+      const percentage = autoPercentages[employeeId];
+      if (!Number.isFinite(percentage) || percentage < 1 || percentage > 100) {
+        setActionError("Each selected candidate must have an allocation percentage between 1 and 100.");
+        return;
+      }
+    }
+    setActionError("");
+    setAutoConfirmOpen(true);
+  };
+
+  const confirmAutoAllocation = async () => {
+    if (!requestId) return;
+    setActionError("");
+    try {
+      const result = await autoConfirmMutation.mutateAsync({
+        resourceRequestId: requestId,
+        payload: {
+          selectedCandidates: selectedAutoEmployeeIds.map((employeeId) => ({
+            employeeId,
+            allocationPercentage: autoPercentages[employeeId],
+          })),
+          notes: autoNotes.trim() || undefined,
+        },
+      });
+      setAutoConfirmOpen(false);
+      setAutoPreviewOpen(false);
+      setAutoResult(
+        `${result.createdAllocationCount} allocation(s) confirmed; ${result.unfilledPositions} position(s) unfilled.`,
+      );
+      setSuccess(result.message);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    }
+  };
+
   return (
     <Container maxWidth="xl" sx={{ pt: 3, pb: 5 }}>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { sm: "center" }, mb: 3 }}>
@@ -269,6 +368,7 @@ export function AllocationsPage() {
         </TextField>
       </Stack>
       {success && <Alert severity="success" onClose={() => setSuccess("")} sx={{ mb: 2 }}>{success}</Alert>}
+      {autoResult && <Alert severity="info" onClose={() => setAutoResult("")} sx={{ mb: 2 }}>{autoResult}</Alert>}
       {!canInitiate && <Alert severity="info" sx={{ mb: 2 }}>You can view your allocation data, but matching, recommendations and allocation changes are restricted.</Alert>}
 
       <Stack direction={{ xs: "column", lg: "row" }} spacing={2}>
@@ -281,6 +381,16 @@ export function AllocationsPage() {
               <MenuItem value="">Select a request</MenuItem>
               {(requestsQuery.data?.data ?? []).map((request) => <MenuItem key={request.id} value={request.id}>{request.title} · {request.project?.name ?? request.projectId}</MenuItem>)}
             </TextField>
+            {canManage && requestId && (
+              <Button
+                variant="contained"
+                onClick={() => void openAutoAllocation()}
+                disabled={autoGenerateMutation.isPending}
+                sx={{ mt: 2 }}
+              >
+                Auto-allocate
+              </Button>
+            )}
             {requestsQuery.isLoading && <LinearStatus text="Loading approved requests..." />}
             {requestsQuery.isError && <Alert severity="error" sx={{ mt: 2 }}>Approved requests are unavailable.</Alert>}
             {selectedRequest && (
@@ -368,6 +478,37 @@ export function AllocationsPage() {
         onClose={() => setNoteDialogEntry(null)}
         onConfirm={() => void saveShortlistNote()}
       />
+      <AutoAllocationPreviewDialog
+        open={autoPreviewOpen}
+        recommendation={autoRecommendation ?? undefined}
+        loading={autoGenerateMutation.isPending}
+        errorState={autoGenerateMutation.isError}
+        selectedEmployeeIds={selectedAutoEmployeeIds}
+        percentages={autoPercentages}
+        notes={autoNotes}
+        error={actionError}
+        pending={autoConfirmMutation.isPending}
+        onClose={() => {
+          setAutoPreviewOpen(false);
+          setActionError("");
+        }}
+        onToggle={toggleAutoCandidate}
+        onPercentageChange={(employeeId, percentage) =>
+          setAutoPercentages((current) => ({ ...current, [employeeId]: percentage }))
+        }
+        onNotesChange={setAutoNotes}
+        onReview={reviewAutoAllocation}
+      />
+      <ConfirmationDialog
+        open={autoConfirmOpen}
+        title="Confirm auto-allocation?"
+        description={`${selectedAutoEmployeeIds.length} candidate(s) will receive confirmed allocations. Eligibility and capacity will be revalidated before anything is created; the batch is atomic and may be partially filled when selected candidates do not cover every remaining position.`}
+        error={actionError}
+        pending={autoConfirmMutation.isPending}
+        onClose={() => setAutoConfirmOpen(false)}
+        onConfirm={() => void confirmAutoAllocation()}
+        confirmLabel="Confirm allocations"
+      />
     </Container>
   );
 }
@@ -406,6 +547,180 @@ function MatchResults({ query, canInitiate, canShortlist, shortlistEntries, onTo
 
 function ShortlistNoteDialog({ open, employeeName, notes, setNotes, error, pending, onClose, onConfirm }: { open: boolean; employeeName: string; notes: string; setNotes: (value: string) => void; error: string; pending: boolean; onClose: () => void; onConfirm: () => void }) {
   return <Dialog open={open} onClose={() => !pending && onClose()} fullWidth maxWidth="sm"><DialogTitle>Update shortlist note</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Typography variant="body2" color="text.secondary">Candidate: {employeeName}</Typography><TextField label="Shortlist note" multiline minRows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions><Button onClick={onClose} disabled={pending}>Cancel</Button><Button variant="contained" onClick={onConfirm} disabled={pending}>{pending ? "Saving..." : "Save note"}</Button></DialogActions></Dialog>;
+}
+
+function AutoAllocationPreviewDialog({
+  open,
+  recommendation,
+  loading,
+  errorState,
+  selectedEmployeeIds,
+  percentages,
+  notes,
+  error,
+  pending,
+  onClose,
+  onToggle,
+  onPercentageChange,
+  onNotesChange,
+  onReview,
+}: {
+  open: boolean;
+  recommendation?: {
+    resourceRequestId: string;
+    requestedHeadcount: number;
+    remainingPositions: number;
+    activeAllocationCount: number;
+    eligibleCandidateCount: number;
+    unfilledEligiblePositions: number;
+    message: string;
+    candidates: AutoAllocationCandidate[];
+  };
+  loading: boolean;
+  errorState: boolean;
+  selectedEmployeeIds: string[];
+  percentages: Record<string, number>;
+  notes: string;
+  error: string;
+  pending: boolean;
+  onClose: () => void;
+  onToggle: (candidate: AutoAllocationCandidate) => void;
+  onPercentageChange: (employeeId: string, percentage: number) => void;
+  onNotesChange: (value: string) => void;
+  onReview: () => void;
+}) {
+  return (
+    <Dialog open={open} onClose={() => !pending && onClose()} fullWidth maxWidth="md">
+      <DialogTitle>Auto-allocation recommendations</DialogTitle>
+      <DialogContent>
+        {loading && <LinearStatus text="Calculating ranked recommendations..." />}
+        {errorState && (
+          <Alert severity="error">
+            Auto-allocation recommendations are unavailable. Refresh and try again.
+          </Alert>
+        )}
+        {recommendation && (
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Alert severity={recommendation.eligibleCandidateCount ? "info" : "warning"}>
+              {recommendation.message}
+            </Alert>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+              <Typography variant="body2">
+                Required headcount: <strong>{recommendation.requestedHeadcount}</strong>
+              </Typography>
+              <Typography variant="body2">
+                Remaining positions: <strong>{recommendation.remainingPositions}</strong>
+              </Typography>
+              <Typography variant="body2">
+                Eligible candidates: <strong>{recommendation.eligibleCandidateCount}</strong>
+              </Typography>
+              <Typography variant="body2">
+                Unfilled eligible positions: <strong>{recommendation.unfilledEligiblePositions}</strong>
+              </Typography>
+            </Stack>
+            {recommendation.candidates.length === 0 && (
+              <Typography color="text.secondary">
+                No candidate can be safely recommended for this request.
+              </Typography>
+            )}
+            {recommendation.candidates.map((candidate) => {
+              const selected = selectedEmployeeIds.includes(candidate.employee.id);
+              return (
+                <Paper key={candidate.employee.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack
+                    direction={{ xs: "column", sm: "row" }}
+                    spacing={1}
+                    sx={{ justifyContent: "space-between", alignItems: { sm: "center" } }}
+                  >
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Checkbox
+                        checked={selected}
+                        onChange={() => onToggle(candidate)}
+                        slotProps={{
+                          input: {
+                            "aria-label": `Select ${candidate.employee.firstName} ${candidate.employee.lastName}`,
+                          },
+                        }}
+                      />
+                      <Box>
+                        <Typography sx={{ fontWeight: 800 }}>
+                          #{candidate.rank} {candidate.employee.firstName} {candidate.employee.lastName}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {candidate.employee.title ?? "Employee"} · {candidate.capacityAvailable}% capacity available
+                        </Typography>
+                      </Box>
+                    </Stack>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Chip
+                        size="small"
+                        color="success"
+                        label={`${candidate.score}% match`}
+                      />
+                      <TextField
+                        label="Allocation %"
+                        type="number"
+                        size="small"
+                        value={percentages[candidate.employee.id] ?? candidate.allocationPercentage}
+                        onChange={(event) =>
+                          onPercentageChange(
+                            candidate.employee.id,
+                            Number(event.target.value),
+                          )
+                        }
+                        slotProps={{ htmlInput: { min: 1, max: 100 } }}
+                        disabled={!selected}
+                      />
+                    </Stack>
+                  </Stack>
+                  <Accordion disableGutters sx={{ mt: 1, boxShadow: "none", background: "transparent" }}>
+                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                      <Typography variant="body2">Score breakdown and eligibility</Typography>
+                    </AccordionSummary>
+                    <AccordionDetails sx={{ pt: 0 }}>
+                      {candidate.criteria.map((criterion) => (
+                        <Stack
+                          key={criterion.key}
+                          direction="row"
+                          spacing={1}
+                          sx={{ mb: 0.5, alignItems: "flex-start" }}
+                        >
+                          <Typography variant="body2" sx={{ minWidth: 150, fontWeight: 700 }}>
+                            {criterion.label}
+                          </Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            {criterion.score}/{criterion.weight} · {criterion.explanation}
+                          </Typography>
+                        </Stack>
+                      ))}
+                    </AccordionDetails>
+                  </Accordion>
+                </Paper>
+              );
+            })}
+            <TextField
+              label="Decision note"
+              multiline
+              minRows={2}
+              value={notes}
+              onChange={(event) => onNotesChange(event.target.value)}
+            />
+            {error && <Alert severity="error">{error}</Alert>}
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={pending}>Cancel</Button>
+        <Button
+          variant="contained"
+          onClick={onReview}
+          disabled={pending || !recommendation?.candidates.length}
+        >
+          Review confirmation
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
 }
 
 function AllocationDialog({ open, title, form, setForm, error, pending, onClose, onConfirm, confirmLabel }: { open: boolean; title: string; form: AllocationForm; setForm: (value: AllocationForm) => void; error: string; pending: boolean; onClose: () => void; onConfirm: () => void; confirmLabel: string }) {

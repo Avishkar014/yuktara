@@ -33,7 +33,7 @@ present even for commands that do not connect to the database, such as
 
 ## Schema organization
 
-The Prisma schema contains 25 models and thirteen enums.
+The Prisma schema contains 26 models and thirteen enums.
 
 ### Identity and authorization
 
@@ -68,6 +68,7 @@ The Prisma schema contains 25 models and thirteen enums.
 | `ResourceRequestShortlist` | Persisted candidate shortlist for an approved request |
 | `Allocation` | Employee-to-request allocation, capacity, dates, status, and notes |
 | `AllocationHistory` | Allocation state and capacity history with authenticated actor |
+| `AutoAllocationDecision` | Resource-Manager auto-allocation batch decision, selected employees, score snapshot, created allocations, and partial-fulfillment result |
 
 ### Workflow, notification, and compliance
 
@@ -124,6 +125,8 @@ erDiagram
     ResourceRequest ||--o{ Allocation : fulfilled_by
     Employee ||--o{ Allocation : allocated
     Allocation ||--o{ AllocationHistory : records
+    ResourceRequest ||--o{ AutoAllocationDecision : records
+    User ||--o{ AutoAllocationDecision : decides
     User ||--o{ ApprovalHistory : acts
     User ||--o{ Notification : receives
     User ||--o{ UserRole : assigned
@@ -172,6 +175,26 @@ The committed migrations are ordered by directory timestamp:
 | `20261206130000_add_employee_documents` | Adds private resume metadata, constraints, indexes, and the employee document relation |
 | `20261206140000_add_resource_request_interview_and_expiry` | Adds customer-interview state, expiry deadline/indexes, and system expiry history support |
 | `20261206150000_add_learning_recommendations` | Adds skill-gap severity, learning recommendations, learning notifications, and learning permissions |
+| `20261206160000_add_auto_allocation_decisions` | Adds immutable auto-allocation batch decision history and related indexes/constraints |
+
+### Phase 25-30 execution status
+
+The following migrations were authored during Phases 25-30 but were **not
+executed against any user, production, or shared database** during their
+implementation or the Phase 31 compliance audit:
+
+1. `20261206000000_add_employee_matching_data`
+2. `20261206120000_add_certification_reimbursements`
+3. `20261206130000_add_employee_documents`
+4. `20261206140000_add_resource_request_interview_and_expiry`
+5. `20261206150000_add_learning_recommendations`
+6. `20261206160000_add_auto_allocation_decisions`
+
+The presence of these directories in Git proves that migration SQL is
+committed; it does not prove that any particular database has applied the
+migrations. Review the baseline, back up the target, run
+`npx prisma migrate status`, and use `npx prisma migrate deploy` only against
+an approved disposable or staging database before staging verification.
 
 The certification reimbursement migration is additive. It creates one new
 table and enum, adds a nullable notification relation, and seeds four
@@ -190,6 +213,13 @@ one table, adds a nullable learning-recommendation relation to
 `Notification`, seeds three permission keys, and grants role-specific access.
 No employee skill, proficiency, resource request, or historical learning
 record is rewritten.
+
+The auto-allocation decision migration is additive. It creates one table with
+foreign keys to the resource request and authenticated decision actor,
+non-negative headcount/count constraints, and request/actor timestamp
+indexes. It does not rewrite employees, resource requests, allocations,
+allocation history, notifications, or audit records. The migration is
+authored but has not been executed against any database.
 
 The `LearningRecommendation_employeeId_skillId_active_key` partial unique
 index allows only one active recommendation for an employee/skill pair.

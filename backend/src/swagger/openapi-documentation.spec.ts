@@ -124,8 +124,8 @@ describe('OpenAPI documentation', () => {
 
     expect(missingSuccessResponses).toEqual([]);
     expect(missingSuccessSchemas).toEqual([]);
-    expect(Object.keys(document.paths)).toHaveLength(84);
-    expect(Object.keys(document.components?.schemas ?? {})).toHaveLength(158);
+    expect(Object.keys(document.paths)).toHaveLength(87);
+    expect(Object.keys(document.components?.schemas ?? {})).toHaveLength(163);
   });
 
   it('is disabled in production unless explicitly enabled', () => {

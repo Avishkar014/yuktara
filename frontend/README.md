@@ -93,6 +93,21 @@ provider, estimated hours, and optional HTTPS resource URL in the browser;
 the backend remains authoritative for permissions, ownership, severity,
 duplicate prevention, and status transitions.
 
+Phase 30 adds Resource-Manager auto-allocation to the Allocation Engine:
+
+- the `Auto-allocate` action is visible only with `allocations.manage`;
+- the preview shows remaining positions, ranked score, criterion-level
+  explanations, capacity, and eligible candidates;
+- candidates can be selected/deselected and their allocation percentage can
+  be adjusted before confirmation;
+- a separate confirmation dialog states that eligibility and capacity are
+  revalidated transactionally;
+- the result identifies the number of confirmed allocations and unfilled
+  positions.
+
+The existing manual match, shortlist, and pending-allocation workflow remains
+available and unchanged.
+
 The access token is held in memory. The refresh token is stored only in the
 backend's HTTP-only cookie, so API clients must continue to send credentials.
 

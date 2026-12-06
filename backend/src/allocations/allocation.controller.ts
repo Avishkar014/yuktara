@@ -12,6 +12,8 @@ import {
 } from '@nestjs/common';
 import { AllocationService } from './allocation.service';
 import { MatchingService } from './matching.service';
+import { AutoAllocationService } from './auto-allocation.service';
+import { ConfirmAutoAllocationDto } from './auto-allocation.dto';
 import { CreateAllocationDto } from './create-allocation.dto';
 import { UpdateAllocationDto } from './update-allocation.dto';
 import { StatusUpdateDto } from './status-update.dto';
@@ -32,6 +34,9 @@ import {
   AllocationDetailResponseDto,
   AllocationListResponseDto,
   AllocationResponseDto,
+  AutoAllocationRecommendationDto,
+  AutoAllocationResultDto,
+  AutoAllocationDecisionDto,
   MatchingResponseDto,
 } from './allocation-response.dto';
 
@@ -42,6 +47,7 @@ export class AllocationController {
   constructor(
     private readonly allocationService: AllocationService,
     private readonly matchingService: MatchingService,
+    private readonly autoAllocationService: AutoAllocationService,
   ) {}
 
   @RequirePermissions('allocations.read')
@@ -88,6 +94,69 @@ export class AllocationController {
       employeeId: user.employeeId,
       canReadAll: this.canReadAll(user),
     });
+  }
+
+  @RequirePermissions('allocations.manage')
+  @Post('auto-recommendations/:resourceRequestId')
+  @ApiOperation({
+    summary: 'Generate ranked auto-allocation recommendations',
+    description:
+      'Requires allocations.manage. Reuses the weighted matching engine and excludes candidates who fail mandatory skill, certification, employment-date or capacity safeguards.',
+  })
+  @ApiUuidParam('resourceRequestId', 'Resource request UUID')
+  @ApiResponse({
+    status: 201,
+    description: 'Ranked eligible candidates and remaining headcount.',
+    type: AutoAllocationRecommendationDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404])
+  async generateAutoAllocationRecommendations(
+    @Param('resourceRequestId') resourceRequestId: string,
+  ) {
+    return this.autoAllocationService.generateRecommendations(resourceRequestId);
+  }
+
+  @RequirePermissions('allocations.manage')
+  @Post('auto-recommendations/:resourceRequestId/confirm')
+  @ApiOperation({
+    summary: 'Confirm selected auto-allocation candidates',
+    description:
+      'Requires allocations.manage. Revalidates eligibility and capacity in a transaction before creating confirmed allocations.',
+  })
+  @ApiUuidParam('resourceRequestId', 'Resource request UUID')
+  @ApiBody({ type: ConfirmAutoAllocationDto })
+  @ApiResponse({
+    status: 201,
+    description: 'Confirmed allocations and partial-fulfillment summary.',
+    type: AutoAllocationResultDto,
+  })
+  @ApiErrorResponses([400, 401, 403, 404, 409])
+  async confirmAutoAllocation(
+    @Param('resourceRequestId') resourceRequestId: string,
+    @Body() dto: ConfirmAutoAllocationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.autoAllocationService.confirm(
+      resourceRequestId,
+      dto,
+      user.id,
+    );
+  }
+
+  @RequirePermissions('allocations.read')
+  @Get('auto-recommendations/:resourceRequestId/decisions')
+  @ApiOperation({ summary: 'List auto-allocation decision history' })
+  @ApiUuidParam('resourceRequestId', 'Resource request UUID')
+  @ApiResponse({
+    status: 200,
+    description: 'Auto-allocation decision history.',
+    type: [AutoAllocationDecisionDto],
+  })
+  @ApiErrorResponses([401, 403, 404])
+  async listAutoAllocationDecisions(
+    @Param('resourceRequestId') resourceRequestId: string,
+  ) {
+    return this.autoAllocationService.listDecisions(resourceRequestId);
   }
 
   @RequirePermissions('allocations.read')

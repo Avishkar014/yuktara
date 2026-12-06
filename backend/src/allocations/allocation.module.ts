@@ -6,6 +6,7 @@ import { MatchingService } from './matching.service';
 import { ResourceRequestModule } from '../resource-request/resource-request.module';
 import { ResourceRequestShortlistService } from './resource-request-shortlist.service';
 import { ResourceRequestShortlistController } from './resource-request-shortlist.controller';
+import { AutoAllocationService } from './auto-allocation.service';
 
 @Module({
   imports: [PrismaModule, ResourceRequestModule],
@@ -14,7 +15,8 @@ import { ResourceRequestShortlistController } from './resource-request-shortlist
     AllocationService,
     MatchingService,
     ResourceRequestShortlistService,
+    AutoAllocationService,
   ],
-  exports: [AllocationService, MatchingService],
+  exports: [AllocationService, MatchingService, AutoAllocationService],
 })
 export class AllocationModule {}

@@ -346,6 +346,65 @@ export class MatchingCandidateDto {
   missingSkills: MissingSkillDto[];
 }
 
+export class AutoAllocationCandidateDto extends MatchingCandidateDto {
+  @ApiProperty({ example: 1 }) rank: number;
+
+  @ApiProperty({ example: true }) recommended: boolean;
+
+  @ApiProperty({ example: 100 }) allocationPercentage: number;
+}
+
+export class AutoAllocationRecommendationDto {
+  @ApiProperty({ format: 'uuid' }) resourceRequestId: string;
+
+  @ApiProperty({ example: 3 }) requestedHeadcount: number;
+
+  @ApiProperty({ example: 2 }) remainingPositions: number;
+
+  @ApiProperty({ example: 1 }) activeAllocationCount: number;
+
+  @ApiProperty({ example: 4 }) eligibleCandidateCount: number;
+
+  @ApiProperty({ example: 0 }) unfilledEligiblePositions: number;
+
+  @ApiProperty({ example: 'Ranked eligible candidates.' }) message: string;
+
+  @ApiProperty({ type: [AutoAllocationCandidateDto] })
+  candidates: AutoAllocationCandidateDto[];
+}
+
+export class AutoAllocationResultDto {
+  @ApiProperty({ format: 'uuid' }) decisionId: string;
+
+  @ApiProperty({ format: 'uuid' }) resourceRequestId: string;
+
+  @ApiProperty({ example: 2 }) createdAllocationCount: number;
+
+  @ApiProperty({ example: 1 }) unfilledPositions: number;
+
+  @ApiProperty({ type: [AllocationResponseDto] }) allocations: AllocationResponseDto[];
+
+  @ApiProperty({ example: 'APPROVED' }) requestStatus: string;
+
+  @ApiProperty({ example: 'Two allocations confirmed.' }) message: string;
+}
+
+export class AutoAllocationDecisionDto {
+  @ApiProperty({ format: 'uuid' }) id: string;
+  @ApiProperty({ format: 'uuid' }) resourceRequestId: string;
+  @ApiProperty({ format: 'uuid' }) actorId: string;
+  @ApiProperty({ type: [String] }) selectedEmployeeIds: string[];
+  @ApiProperty({ type: [String] }) allocationIds: string[];
+  @ApiProperty({ type: 'object', additionalProperties: true }) candidateScores: Record<string, unknown>;
+  @ApiProperty({ example: 3 }) requestedHeadcount: number;
+  @ApiProperty({ example: 2 }) remainingPositions: number;
+  @ApiProperty({ example: 2 }) createdAllocationCount: number;
+  @ApiProperty({ example: 0 }) unfilledPositions: number;
+  @ApiProperty({ nullable: true }) notes: string | null;
+  @ApiProperty({ type: String, format: 'date-time' }) createdAt: string;
+  @ApiProperty({ type: AllocationHistoryActorDto }) actor: AllocationHistoryActorDto;
+}
+
 /** Response for GET /allocations/matches/:resourceRequestId. */
 export class MatchingResponseDto {
   @ApiProperty({ format: 'uuid', example: 'b1f4d1a2-6f1a-4b1f-9b6c-2d9f0a4d5e6f' })

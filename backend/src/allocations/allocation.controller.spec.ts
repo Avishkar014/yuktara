@@ -31,9 +31,15 @@ describe('AllocationController', () => {
     findCandidates: jest.fn(),
   };
   const matchingService = { findCandidates: jest.fn() };
+  const autoAllocationService = {
+    generateRecommendations: jest.fn(),
+    confirm: jest.fn(),
+    listDecisions: jest.fn(),
+  };
   const controller = new AllocationController(
     service as unknown as AllocationService,
     matchingService as any,
+    autoAllocationService as any,
   );
   const actor = {
     id: 'authenticated-user-1',

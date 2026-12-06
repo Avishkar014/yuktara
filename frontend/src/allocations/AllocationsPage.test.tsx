@@ -6,7 +6,8 @@ import { useAuth } from "../auth/AuthProvider";
 import { useResourceRequestsList } from "../queries_resource/useResourceRequestsList";
 import {
   useAllocation, useAllocationMatches, useAllocations, useCancelAllocation,
-  useCreateAllocation, useUpdateAllocation, useUpdateAllocationStatus,
+  useConfirmAutoAllocation, useCreateAllocation, useGenerateAutoAllocation,
+  useUpdateAllocation, useUpdateAllocationStatus,
 } from "../queries_allocations/useAllocations";
 import {
   useAddShortlistCandidate,
@@ -20,7 +21,8 @@ vi.mock("../queries_resource/useResourceRequestsList", () => ({ useResourceReque
 vi.mock("../queries_allocations/useAllocations", () => ({
   useAllocation: vi.fn(), useAllocationMatches: vi.fn(), useAllocations: vi.fn(),
   useCancelAllocation: vi.fn(), useCreateAllocation: vi.fn(), useUpdateAllocation: vi.fn(),
-  useUpdateAllocationStatus: vi.fn(),
+  useUpdateAllocationStatus: vi.fn(), useGenerateAutoAllocation: vi.fn(),
+  useConfirmAutoAllocation: vi.fn(),
 }));
 vi.mock("../queries_resource/useResourceRequestShortlist", () => ({
   useResourceRequestShortlist: vi.fn(),
@@ -59,6 +61,8 @@ const pendingAllocation = {
   employee: eligibleCandidate.employee, resourceRequest: { id: "request-1", title: "Platform engineer" }, history: [], auditLogs: [],
 };
 const mutation = { mutateAsync: vi.fn(), isPending: false };
+const autoMutation = { mutateAsync: vi.fn(), isPending: false };
+const autoGenerateMutation = { mutateAsync: vi.fn(), isPending: false };
 const shortlistMutation = { mutateAsync: vi.fn(), isPending: false };
 const shortlistEntry = {
   id: "shortlist-1",
@@ -79,6 +83,37 @@ const shortlistEntry = {
     displayName: "Resource Manager",
     email: "manager@example.test",
   },
+};
+const autoRecommendation = {
+  resourceRequestId: request.id,
+  requestedHeadcount: 2,
+  remainingPositions: 2,
+  activeAllocationCount: 0,
+  eligibleCandidateCount: 2,
+  unfilledEligiblePositions: 0,
+  message: "Ranked 2 eligible candidates for 2 remaining positions.",
+  candidates: [
+    {
+      ...eligibleCandidate,
+      rank: 1,
+      recommended: true,
+      allocationPercentage: 60,
+      employmentDateEligible: true,
+      alreadyAllocated: false,
+      existingAllocationIds: [],
+    },
+    {
+      ...conflictedCandidate,
+      employee: { ...conflictedCandidate.employee, firstName: "Kiran", lastName: "Das" },
+      rank: 2,
+      recommended: true,
+      allocationPercentage: 60,
+      eligible: true,
+      employmentDateEligible: true,
+      alreadyAllocated: false,
+      existingAllocationIds: [],
+    },
+  ],
 };
 
 function setMatches(candidates = [eligibleCandidate, conflictedCandidate]) {
@@ -102,6 +137,8 @@ describe("AllocationsPage workflow", () => {
     vi.mocked(useUpdateAllocation).mockReturnValue(mutation as never);
     vi.mocked(useUpdateAllocationStatus).mockReturnValue(mutation as never);
     vi.mocked(useCancelAllocation).mockReturnValue(mutation as never);
+    vi.mocked(useGenerateAutoAllocation).mockReturnValue(autoGenerateMutation as never);
+    vi.mocked(useConfirmAutoAllocation).mockReturnValue(autoMutation as never);
     vi.mocked(useResourceRequestShortlist).mockReturnValue({
       data: [],
       isLoading: false,
@@ -111,6 +148,16 @@ describe("AllocationsPage workflow", () => {
     vi.mocked(useRemoveShortlistCandidate).mockReturnValue(shortlistMutation as never);
     vi.mocked(useUpdateShortlistNotes).mockReturnValue(shortlistMutation as never);
     mutation.mutateAsync.mockResolvedValue(pendingAllocation);
+    autoMutation.mutateAsync.mockResolvedValue({
+      decisionId: "decision-1",
+      resourceRequestId: request.id,
+      createdAllocationCount: 2,
+      unfilledPositions: 0,
+      allocations: [pendingAllocation],
+      requestStatus: "FULFILLED",
+      message: "All remaining positions were confirmed.",
+    });
+    autoGenerateMutation.mutateAsync.mockResolvedValue(autoRecommendation);
     shortlistMutation.mutateAsync.mockResolvedValue(shortlistEntry);
   });
 
@@ -319,5 +366,63 @@ describe("AllocationsPage workflow", () => {
     expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Modify" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  });
+
+  it("previews, selects and confirms auto-allocation recommendations", async () => {
+    const user = userEvent.setup();
+    render(<AllocationsPage />);
+    await selectRequest(user);
+    await user.click(screen.getByRole("button", { name: "Auto-allocate" }));
+
+    expect(await screen.findByText("Auto-allocation recommendations")).toBeInTheDocument();
+    expect(screen.getByText("#1 Asha Patel")).toBeInTheDocument();
+    expect(screen.getByText("#2 Kiran Das")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review confirmation" }));
+    expect(screen.getByText("Confirm auto-allocation?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm allocations" }));
+
+    await waitFor(() => expect(autoMutation.mutateAsync).toHaveBeenCalledWith({
+      resourceRequestId: request.id,
+      payload: {
+        selectedCandidates: [
+          { employeeId: "employee-1", allocationPercentage: 60 },
+          { employeeId: "employee-2", allocationPercentage: 60 },
+        ],
+        notes: undefined,
+      },
+    }));
+    expect(screen.getByText(/2 allocation\(s\) confirmed; 0 position\(s\) unfilled/)).toBeInTheDocument();
+  });
+
+  it("allows a resource manager to deselect an auto-allocation candidate", async () => {
+    const user = userEvent.setup();
+    render(<AllocationsPage />);
+    await selectRequest(user);
+    await user.click(screen.getByRole("button", { name: "Auto-allocate" }));
+    await screen.findByText("Auto-allocation recommendations");
+    await user.click(screen.getByRole("checkbox", { name: "Select Asha Patel" }));
+    await user.click(screen.getByRole("button", { name: "Review confirmation" }));
+    await user.click(screen.getByRole("button", { name: "Confirm allocations" }));
+
+    await waitFor(() => expect(autoMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      payload: expect.objectContaining({
+        selectedCandidates: [{ employeeId: "employee-2", allocationPercentage: 60 }],
+      }),
+    })));
+  });
+
+  it("does not expose auto-allocation to project managers", async () => {
+    vi.mocked(useAuth).mockReturnValue({
+      hasPermission: (permissions: string[]) =>
+        permissions.some((permission) =>
+          ["allocations.read", "allocations.initiate"].includes(permission),
+        ),
+    } as never);
+    const user = userEvent.setup();
+    render(<AllocationsPage />);
+    await selectRequest(user);
+
+    expect(screen.queryByRole("button", { name: "Auto-allocate" })).not.toBeInTheDocument();
   });
 });
